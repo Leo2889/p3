@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Окружения
+.venv/
+venv/
+env/
+.env
+
+# Артефакты прогонов и графики (папки держим в git через .gitkeep)
+logs/*
+!logs/.gitkeep
+charts/*
+!charts/.gitkeep
+
+# Служебное
+.vscode/*.local.json
+_archive/
+*.log
+*.spec
+.DS_Store
+Thumbs.db
