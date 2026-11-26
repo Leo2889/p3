@@ -26,6 +26,35 @@ wxPython + FigureCanvasWxAgg  ─┘
         plotly / bokeh / altair ── тот же кадр, но в браузере: зум колесом, пан мышью
 ```
 
+## Практические работы: задание → где сделано → как проверить
+
+Таблица для проверки: слева то, что требовалось, справа — файл, раздел README и
+команда, которой это проверяется без чтения кода.
+
+| Задание | Где реализовано | Как проверить |
+|---|---|---|
+| Три одинаковых приложения: Tkinter, PyQt6, wxPython | `ui_tk.py`, `ui_qt.py`, `ui_wx.py`, общая модель `session_controller.py` | `python run.py --app all` |
+| График в жёсткой рамке, линия не выходит за неё | `chart_render.py` (`enforce_clipping`, `check_bounds`) | `python tools/smoke_test.py` |
+| Метрики памяти процесса и системной RAM | `memory_probe.py`, `session_diagnostics.py` | панели «Память процесса» и «Системная RAM» в любом окне |
+| Отчёт о дефектах по прогонам | `comparison_report.py` | `python run.py --compare` |
+| Окружение и зависимости одной командой | `setup.cmd`, `setup.ps1`, `setup.sh` | `setup.cmd` (Windows), `bash setup.sh` (WSL/Linux) |
+| `.gitignore` с `__pycache__` и пустые папки в git | `.gitignore`, `logs/.gitkeep`, `charts/.gitkeep` | видно в корне репозитория |
+| Логирование loguru: консоль, файл с ротацией, панель окна | `logging_setup.py` | `python run.py --app qt --log-level DEBUG` |
+| Горячая перезагрузка модуля графиков с замером RSS | `module_reloader.py` | `python run.py --reload 10` |
+| Интерактивные графики plotly / bokeh / altair (мышь, колесо) | `chart_interactive.py`, `chart_plotly.py`, `chart_bokeh.py`, `chart_altair.py` | `python run.py --interactive all --no-open` |
+| Рост линии вместо полной перерисовки 4096 точек | `chart_data.GrowingSeries`, `chart_model.advance` | `python tools/growth_check.py` |
+| Зум не сбрасывается, история линии сохраняется | `chart_model` (постоянные домены + окна просмотра) | колесо мыши в окне, подождать 10 кадров — масштаб на месте |
+| Прокрутка по горизонтали и вертикали | `chart_model.set_view_frac`, скроллбары в `ui_*` | полосы прокрутки справа и снизу от графика |
+| Скорость появления точек, камера за концом линии | `SessionOptions.growth_step`, `PlotModel.follow` | селектор «Скорость» и галочка «Следить за графиком» |
+| Пауза и разглядывание графика | кнопка «Пауза» (`pause`), остановка таймера кадров | «Пауза», затем зум и прокрутка |
+| Сравнение с эталоном: ML-метрики похожести сигналов | `signal_ml.py` | `python run.py --ml-compare` |
+| Плоская архитектура: имя файла = ответственность | `ARCHITECTURE.md`, 26 модулей в корне | карта «модуль → что делает → на что опирается» |
+| Скриншоты интерфейса прямо в README | `docs/screenshots/`, `tools/make_screenshots.py` | раздел [«Как это выглядит»](#как-это-выглядит) |
+
+Запуск всего перечисленного без установки зависимостей: `setup.cmd` → `start.cmd`.
+Проверки без GUI: `python tools/smoke_test.py` (7 проверок ядра),
+`python tools/growth_check.py` (22), `python tools/interactive_check.py` (3 библиотеки).
+
 ## Как это выглядит
 
 Снимки сделаны с работающих окон (`python tools/make_screenshots.py`), это не
@@ -477,7 +506,7 @@ File → Remux Recordings в mp4.
 
 ```bat
 python tools/smoke_test.py --gui     :: 10 проверок: ядро + пробный запуск трёх окон
-python tools/growth_check.py         :: 15 проверок режима роста: стыки, шаг, границы
+python tools/growth_check.py         :: 22 проверки режима роста: стыки, шаг, границы
 python tools/interactive_check.py    :: plotly/bokeh/altair рисуют HTML
 python run.py --reload 10            :: перезагрузка модуля 10 раз подряд
 python run.py --ml-compare           :: метрики похожести на эталоне
