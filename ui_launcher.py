@@ -30,9 +30,11 @@ from tkinter import ttk
 
 import chart_data
 import chart_interactive
+import chart_live
 import logging_setup
 import module_reloader
 import theme as th
+import ui_dpi
 from chart_data import N_POINTS
 from chart_model import PlotModel
 from comparison_report import (
@@ -50,8 +52,11 @@ class Launcher(tk.Tk):
         super().__init__()
         self.title(th.APP_TITLE + " — лаунчер")
         self.configure(bg=th.BG)
-        self.geometry("1060x740")
-        self.minsize(960, 660)
+        self._screen = ui_dpi.apply_tk(self)
+        self.geometry(f"{ui_dpi.scaled(1060, self._screen.scale)}"
+                      f"x{ui_dpi.scaled(740, self._screen.scale)}")
+        self.minsize(ui_dpi.scaled(960, self._screen.scale),
+                     ui_dpi.scaled(660, self._screen.scale))
 
         self.procs: dict[str, subprocess.Popen] = {}
         self.var_duration = tk.StringVar(value="3600")
@@ -155,6 +160,8 @@ class Launcher(tk.Tk):
         combo.bind("<<ComboboxSelected>>", lambda _e: self.var_interactive.set(self._interactive_hint()))
         ttk.Button(tools, text="Показать в браузере", style="Accent.TButton",
                    command=self.show_interactive).pack(side="left")
+        ttk.Button(tools, text="Живой график",
+                   command=self.show_live).pack(side="left", padx=(6, 0))
         ttk.Button(tools, text="Перезагрузить модуль",
                    command=self.reload_chart_module).pack(side="left", padx=6)
         ttk.Button(tools, text="Осциллограф (3 графика)",
@@ -295,6 +302,36 @@ class Launcher(tk.Tk):
         size_mb = path.stat().st_size / (1024 * 1024)
         self.var_interactive.set(f"{lib}: {size_mb:.1f} МБ · {path.name} · открыт в браузере")
 
+    def show_live(self) -> None:
+        """Живой график в браузере: страница растёт сама, файлы не пишутся.
+
+        В отличие от «Показать в браузере» (снимок в HTML), здесь поднимается
+        локальный сервер, и вкладка обновляется, пока окно шлёт кадры.
+        """
+        try:
+            if getattr(self, "_live", None) is None:
+                self._live_model = PlotModel(n_points=self._points())
+                self._live_model.generate(chart_data.GRAPH_TYPES[0])
+                self._live = chart_live.LiveChart(title="живой график", interval_ms=350)
+            url = self._live.start()
+            self._live.update(self._live_model.payload())
+            self._live.open()
+        except Exception as exc:  # noqa: BLE001 — окно не должно падать
+            LOG.exception("Живой график не запустился")
+            self.var_interactive.set(f"живой график: ошибка — {exc}")
+            return
+        self.var_interactive.set(f"живой график: {url}")
+        self._log(f"Живой график в браузере: {url} — обновляется каждые 350 мс")
+        self._pump_live()
+
+    def _pump_live(self) -> None:
+        """Тик живого графика: дописываем точки и отдаём кадр странице."""
+        if getattr(self, "_live", None) is None or not self._live.running:
+            return
+        self._live_model.advance(0.07)
+        self._live.update(self._live_model.payload())
+        self._live_job = self.after(350, self._pump_live)
+
     def reload_chart_module(self) -> None:
         """Выгружает модуль графиков из памяти и импортирует заново."""
         import shutil
@@ -343,6 +380,11 @@ class Launcher(tk.Tk):
             proc = self.procs.get(key)
             if proc is not None and proc.poll() is None:
                 proc.terminate()
+        if getattr(self, "_live_job", None) is not None:
+            self.after_cancel(self._live_job)
+            self._live_job = None
+        if getattr(self, "_live", None) is not None:
+            self._live.stop()
         LOG.info("Лаунчер закрыт")
         logging_setup.remove_sink(self._sink_id)
         self.destroy()

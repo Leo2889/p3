@@ -41,6 +41,7 @@ BTN_ZOOM_OUT = "Zoom Out"
 BTN_RESET = "Сброс"
 BTN_REPORT = "Сформировать отчёт"
 BTN_LOGS = "Папка логов"
+BTN_LIVE = "В браузере (живой)"
 CHK_STRESS = "Стресс-тест (авто-перерисовка)"
 
 HINT_CLIP = "clip = ON · линия ограничена рамкой axes"
@@ -61,11 +62,12 @@ def fmt_uptime(seconds: float) -> str:
     return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
-def enable_windows_dpi_awareness() -> None:
-    """Резкий текст на HiDPI-экранах (Tk и wx этого сами не делают)."""
-    try:
-        import ctypes
+def enable_windows_dpi_awareness() -> str:
+    """Резкий текст на HiDPI-экранах (Tk и wx этого сами не делают).
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001 — не Windows или уже включено
-        pass
+    Оставлено ради совместимости с прежними вызовами; настоящая работа —
+    в :mod:`ui_dpi`, где режим Per-Monitor V2 выбирается с откатами.
+    """
+    import ui_dpi
+
+    return ui_dpi.enable_awareness()

@@ -1,4 +1,4 @@
-﻿# ═══ ui_tk.py ════════════════════════════════════════════════════════════════
+# ═══ ui_tk.py ════════════════════════════════════════════════════════════════
 # ЧТО ДЕЛАЕТ : окно №1 — Tkinter + FigureCanvasTkAgg
 # ЗАВИСИТ ОТ : session_controller, chart_render, cli_options, theme
 # ИСПОЛЬЗУЮТ  : запускается как python -m ui_tk
@@ -54,9 +54,11 @@ from matplotlib.figure import Figure                              # noqa: E402
 import logging_setup
 import theme                                          # noqa: E402
 from cli_options import build_parser                               # noqa: E402
-from chart_data import GRAPH_TYPES, describe                     # noqa: E402
+from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe  # noqa: E402
 from chart_model import ViewPayload                              # noqa: E402
 from session_controller import SessionController, SessionOptions       # noqa: E402
+import chart_live                                                # noqa: E402
+import ui_dpi                                                    # noqa: E402
 from signals import Signal, SignalGroup                     # noqa: E402
 from chart_render import (
     check_bounds, configure_matplotlib, enforce_clipping, style_axes,
@@ -110,8 +112,13 @@ class TkCompareApp(tk.Tk):
 
         self.title(theme.title_for(opts.toolkit))
         self.configure(bg=theme.BG)
-        self.geometry("1280x780")
-        self.minsize(1080, 660)
+
+        # DPI монитора: Tk сам не масштабируется, поэтому задаём «сколько
+        # пикселей в пункте» и пересчитываем размеры окна из 96-DPI макета.
+        self._screen = ui_dpi.apply_tk(self)
+        self._scale = self._screen.scale
+        self.geometry(f"{ui_dpi.scaled(1280, self._scale)}x{ui_dpi.scaled(780, self._scale)}")
+        self.minsize(ui_dpi.scaled(1080, self._scale), ui_dpi.scaled(660, self._scale))
         self.protocol("WM_DELETE_WINDOW", self.close)
 
         self._init_vars()
@@ -142,6 +149,8 @@ class TkCompareApp(tk.Tk):
         self.var_stress = tk.BooleanVar(value=self._stress_on)
         self.var_speed = tk.StringVar(value="500 мс")   # синхронизируется при старте сессии
         self.var_follow = tk.BooleanVar(value=True)
+        self.var_distortion = tk.StringVar(value=f"{self.opts.distortion:.0f}%")
+        self.var_screen = tk.StringVar(value=self._screen.label())
 
     def _build_styles(self) -> None:
         st = ttk.Style(self)
@@ -221,7 +230,10 @@ class TkCompareApp(tk.Tk):
         self.plot_shell.grid(row=1, column=0, sticky="nsew")
         self.plot_shell.grid_propagate(False)   # размер задаёт grid, не дети
 
-        self.fig = Figure(figsize=(8.4, 5.2), dpi=100, facecolor=theme.PLOT_BG)
+        # dpi фигуры растёт вместе с монитором: шрифты и толщина линии
+        # остаются того же физического размера, что и подписи виджетов.
+        self.fig = Figure(figsize=(8.4, 5.2), dpi=96 * self._scale,
+                          facecolor=theme.PLOT_BG)
         # Явный rect внутри figure: axes не может выйти за её пределы.
         self.ax = self.fig.add_axes(theme.AXES_RECT)
         style_axes(self.ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED,
@@ -286,7 +298,7 @@ class TkCompareApp(tk.Tk):
 
     # ------------------------------------------------------- правая колонка
     def _build_side_panel(self) -> None:
-        side = ttk.Frame(self, style="TFrame", width=380)
+        side = ttk.Frame(self, style="TFrame", width=ui_dpi.scaled(380, self._scale))
         side.grid(row=0, column=1, sticky="nsew", padx=(6, 10), pady=10)
         # Дети панели упакованы pack-ом, поэтому наследование размера
         # запрещает именно pack_propagate (grid_propagate здесь не действует).
@@ -324,20 +336,35 @@ class TkCompareApp(tk.Tk):
         speed.grid(row=3, column=1, sticky="e", pady=(6, 0))
         speed.bind("<<ComboboxSelected>>", lambda _e: self._on_speed_changed())
 
+        # Искажение: сколько шума подмешивать к сигналу. История не меняется —
+        # шум появляется на новых точках, и видно, откуда началось ухудшение.
+        ttk.Label(card, text="Искажение", style="CardHint.TLabel").grid(
+            row=4, column=0, sticky="w", pady=(6, 0))
+        dist = ttk.Combobox(card, textvariable=self.var_distortion, state="readonly",
+                            width=8,
+                            values=[f"{p}%" for p in DISTORTION_CHOICES])
+        dist.grid(row=4, column=1, sticky="e", pady=(6, 0))
+        dist.bind("<<ComboboxSelected>>", lambda _e: self._on_distortion_changed())
+
         ttk.Checkbutton(card, text="Камера идёт за графиком",
                         variable=self.var_follow,
                         command=self._on_follow_changed).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         # Пауза: поток точек останавливается, но окно живое — можно
         # прокручивать, зумить и рассматривать линию.
         self.btn_pause = ttk.Button(card, text="Пауза", command=self._toggle_pause)
-        self.btn_pause.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.btn_pause.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
         # «Показать график» — последним: это осознанное действие, а не настройка.
         ttk.Button(card, text=theme.BTN_SHOW, style="Accent.TButton",
                    command=lambda: self.signals.show_graph.emit(None)).grid(
-            row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+            row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+
+        # Живой график в браузере: открывается один раз, дальше дописывается сам.
+        ttk.Button(card, text=theme.BTN_LIVE,
+                   command=self._on_live_browser).grid(
+            row=8, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
         # --- масштаб ---------------------------------------------------
         card = self._card(side, theme.SEC_ZOOM)
@@ -361,6 +388,7 @@ class TkCompareApp(tk.Tk):
         self._row(card, 1, "Перерисовок", self.var_renders)
         self._row(card, 2, "Последний кадр", self.var_render_ms)
         self._row(card, 3, "Нарушений клипа", self.var_clip)
+        self._row(card, 4, "Экран", self.var_screen)
 
         ttk.Checkbutton(side, text=theme.CHK_STRESS, variable=self.var_stress,
                         command=lambda: self.signals.stress_changed.emit(self.var_stress.get())
@@ -490,6 +518,26 @@ class TkCompareApp(tk.Tk):
         self.var_kind_hint.set(describe(self.var_kind.get()))
         self.signals.show_graph.emit(self.var_kind.get())
 
+    def _on_distortion_changed(self) -> None:
+        """Искажение в процентах: применяется к новым точкам."""
+        raw = self.var_distortion.get().replace("%", "").strip()
+        try:
+            percent = float(raw)
+        except ValueError:
+            return
+        self.ctrl.set_distortion(percent)
+        self._log("INFO", f"Искажение сигнала: {percent:.0f}% · история не переписана")
+
+    def _on_live_browser(self) -> None:
+        """Открывает живой график в браузере (сервер поднимается один раз)."""
+        if getattr(self, "_live", None) is None:
+            self._live = chart_live.LiveChart(title=theme.title_for(self.opts.toolkit))
+        self._live.interval_ms = max(100, int(self.opts.stress_interval_ms))
+        url = self._live.start()
+        self._live.update(self.ctrl.model.payload())
+        self._live.open()
+        self._log("OK", f"Живой график в браузере: {url} — обновляется сам")
+
     def _on_wheel(self, event: tk.Event) -> None:
         if event.delta > 0:
             self.signals.zoom_in.emit()
@@ -519,9 +567,13 @@ class TkCompareApp(tk.Tk):
             self.ctrl.opts.extra["canvas_px"] = (
                 f"{self.canvas_widget.winfo_width()}×{self.canvas_widget.winfo_height()}"
             )
+            # Живой график в браузере получает тот же кадр, что и окно.
+            if getattr(self, "_live", None) is not None and self._live.running:
+                self._live.update(payload)
             self.var_head.set(
                 f"{payload.kind} · {payload.points_total} точек · зум {payload.zoom_label} "
-                f"· в кадре {payload.points_visible} · {ms:.1f} мс"
+                f"· в кадре {payload.points_visible} · {payload.distortion_label} "
+                f"· {ms:.1f} мс"
             )
             self.var_zoom.set(
                 f"Масштаб {payload.zoom_label} · окно {payload.points_visible} из "
@@ -641,6 +693,10 @@ class TkCompareApp(tk.Tk):
         self.ctrl.shutdown()
         self.signals.clear()
 
+        # Сервер живого графика держит поток — закрываем до уничтожения окна.
+        if getattr(self, "_live", None) is not None:
+            self._live.stop()
+
         try:
             self.fig.clear()
             self.canvas_widget.destroy()
@@ -663,6 +719,7 @@ def make_options(args) -> SessionOptions:
         auto_stress=args.stress,
         growth=args.growth,
         growth_step=args.growth_step,
+        distortion=getattr(args, "distortion", 0.0),
     )
 
 

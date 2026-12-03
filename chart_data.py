@@ -17,7 +17,18 @@ from __future__ import annotations
 import numpy as np
 
 #: Идентичные для всех трёх приложений типы графиков.
-GRAPH_TYPES = ("Random", "Meander", "Saw")
+#: ``Sine`` добавлен для наглядной проверки шума: на гладком синусе
+#: наложенное искажение видно сразу, в отличие от случайного блуждания.
+GRAPH_TYPES = ("Random", "Meander", "Saw", "Sine")
+
+#: Варианты искажения в процентах — то, что выбирается в интерфейсе.
+DISTORTION_CHOICES = (0, 5, 10, 20, 30, 50, 80)
+
+#: Искажение по умолчанию: чистый сигнал.
+DISTORTION_DEFAULT = 0.0
+
+#: Сколько периодов у синуса на весь диапазон X.
+SINE_PERIODS = 6.0
 
 #: Количество точек на кадр. 4096 — компромисс: ряд выглядит плотным,
 #: а кадр на 860×720 px рисуется ~40 мс на всех трёх бэкендах
@@ -29,7 +40,35 @@ N_POINTS = 4096
 X_MIN, X_MAX = 0.0, 100.0
 
 
-def generate(kind: str, n: int = N_POINTS, rng: np.random.Generator | None = None):
+def distortion_sigma(percent: float) -> float:
+    """Искажение в процентах → сигма шума в единицах сигнала.
+
+    Смысл процентов прямой и проверяемый: 100 % — шум с амплитудой сигнала,
+    20 % — пятая часть амплитуды. Для гладких рядов (Meander, Saw, Sine)
+    амплитуда принята за 1.0, у Random она и так равна 1.0 по построению.
+    """
+    return max(0.0, float(percent)) / 100.0
+
+
+def add_distortion(
+    y: np.ndarray,
+    percent: float,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """Накладывает аддитивный гауссов шум на готовый участок сигнала."""
+    sigma = distortion_sigma(percent)
+    if sigma <= 0.0:
+        return y
+    rng = rng or np.random.default_rng()
+    return y + rng.normal(0.0, sigma, y.size)
+
+
+def generate(
+    kind: str,
+    n: int = N_POINTS,
+    rng: np.random.Generator | None = None,
+    distortion: float = DISTORTION_DEFAULT,
+):
     """Возвращает ``(x, y)`` — два новых массива float64 длины ``n``.
 
     Parameters
@@ -40,6 +79,8 @@ def generate(kind: str, n: int = N_POINTS, rng: np.random.Generator | None = Non
         Число точек (>= 64).
     rng : numpy.random.Generator | None
         Внешний генератор — чтобы можно было воспроизводить картинку.
+    distortion : float
+        Искажение в процентах (0…100): аддитивный шум поверх чистого сигнала.
     """
     if kind not in GRAPH_TYPES:
         raise ValueError(f"Неизвестный тип графика: {kind!r}")
@@ -66,11 +107,18 @@ def generate(kind: str, n: int = N_POINTS, rng: np.random.Generator | None = Non
         phase = (x - X_MIN) / (X_MAX - X_MIN) * periods
         y = 2.0 * (phase - np.floor(phase)) - 1.0
 
+    if kind == "Sine":
+        # Чистый синус: гладкая кривая, на которой шум читается лучше всего —
+        # видно и «толщину» линии, и отдельные выбросы.
+        phase = (x - X_MIN) / (X_MAX - X_MIN) * SINE_PERIODS
+        y = np.sin(2.0 * np.pi * phase)
+
     # ascontiguousarray: гарантирует непрерывный буфер → быстрый set_data.
+    y = add_distortion(y, distortion, rng)
     return x, np.ascontiguousarray(y, dtype=np.float64)
 
 
-def expected_range(kind: str) -> tuple[float, float]:
+def expected_range(kind: str, distortion: float = DISTORTION_DEFAULT) -> tuple[float, float]:
     """Теоретический диапазон значений ряда — стартовый домен по Y.
 
     Зачем: если домен строить только по первым точкам, то у меандра он выходит
@@ -79,11 +127,16 @@ def expected_range(kind: str) -> tuple[float, float]:
 
     * ``Random`` — нормальное распределение, ±4.5σ покрывает практически всё;
     * ``Meander`` — после ``tanh`` значения строго в [-1, 1];
-    * ``Saw`` — пила по построению в [-1, 1].
+    * ``Saw`` — пила по построению в [-1, 1];
+    * ``Sine`` — синус по построению в [-1, 1].
+
+    Искажение расширяет диапазон на 3σ: иначе первые же шумные точки
+    вылезали бы за кадр и шкала прыгала.
     """
+    sigma = distortion_sigma(distortion)
     if kind == "Random":
-        return -4.5, 4.5
-    return -1.05, 1.05
+        return -4.5 - 3 * sigma, 4.5 + 3 * sigma
+    return -1.05 - 3 * sigma, 1.05 + 3 * sigma
 
 
 def describe(kind: str) -> str:
@@ -92,6 +145,7 @@ def describe(kind: str) -> str:
         "Random": "Гауссов шум, нулевое среднее",
         "Meander": "Случайное блуждание (меандр)",
         "Saw": "Пилообразная волна, 8 периодов",
+        "Sine": "Синус, 6 периодов — лучше всего видно шум",
     }.get(kind, kind)
 
 
@@ -128,12 +182,15 @@ class GrowingSeries:
         n: int = N_POINTS,
         rng: np.random.Generator | None = None,
         max_factor: int = GROWTH_MAX_FACTOR,
+        distortion: float = DISTORTION_DEFAULT,
     ) -> None:
         self.kind = kind
         self.n0 = max(64, int(n))
         self.max_factor = max(1, int(max_factor))
         self.capacity = self.n0 * self.max_factor
         self.rng = rng or np.random.default_rng()
+        # Искажение в процентах: применяется к новым точкам, историю не трогает.
+        self.distortion = max(0.0, float(distortion))
 
         self.x = np.empty(self.capacity, dtype=np.float64)
         self.y = np.empty(self.capacity, dtype=np.float64)
@@ -142,6 +199,9 @@ class GrowingSeries:
 
         self._last_y = 0.0
         self._phase = 0.0
+        # Фаза точки с индексом 0 текущего буфера: после прокрутки она не
+        # сбрасывается, иначе на стыке Saw/Sine был бы видимый разрыв.
+        self._phase_base = 0.0
         self.reset(kind)
 
     # ------------------------------------------------------------ создание
@@ -149,12 +209,13 @@ class GrowingSeries:
         """Стартовый отрезок: ровно ``n0`` точек, как раньше."""
         if kind is not None:
             self.kind = kind
-        x, y = generate(self.kind, self.n0, self.rng)
+        x, y = generate(self.kind, self.n0, self.rng, self.distortion)
         self.x[: self.n0] = x
         self.y[: self.n0] = y
         self.size = self.n0
         self._last_y = float(y[-1])
         self._phase = self._phase_at(self.size - 1)
+        self._phase_base = 0.0
 
     # ------------------------------------------------------------ рост
     @property
@@ -173,27 +234,43 @@ class GrowingSeries:
         self.x[i0 : i0 + step] = X_MIN + idx * self.dx
 
         if self.kind == "Random":
-            self.y[i0 : i0 + step] = self.rng.standard_normal(step)
+            block = self.rng.standard_normal(step)
 
         elif self.kind == "Meander":
             # Продолжаем блуждание от последней точки; tanh держит ряд
             # в тех же пределах, что и стартовый отрезок ([-1, 1]),
             # иначе автоподгонка Y «съезжала» бы и график уползал из кадра.
+            # Состояние (_last_y) ведём по чистому сигналу, а шум накладываем
+            # последним — иначе искажение подмешивалось бы в само блуждание
+            # и ряд уползал бы от него всё сильнее с каждым шагом.
             walk = self._last_y + np.cumsum(self.rng.standard_normal(step))
             block = np.tanh(walk)
-            self.y[i0 : i0 + step] = block
             self._last_y = float(block[-1])
+
+        elif self.kind == "Sine":
+            phase = self._phase_base + idx * self.dx * self._periods_per_unit_sine()
+            block = np.sin(2.0 * np.pi * phase)
+            self._phase = float(phase[-1])
 
         else:  # "Saw"
             # Фаза считается от индекса, а не «накопительно»: так продолжение
             # идеально стыкуется с уже нарисованным отрезком и не даёт сдвига.
-            phase = idx * self.dx * self._periods_per_unit()
+            phase = self._phase_base + idx * self.dx * self._periods_per_unit()
             frac = phase - np.floor(phase)
-            self.y[i0 : i0 + step] = 2.0 * frac - 1.0
+            block = 2.0 * frac - 1.0
             self._phase = float(phase[-1])
+
+        # Искажение накладывается только на новый участок: то, что уже
+        # нарисовано, остаётся ровно таким, каким было.
+        self.y[i0 : i0 + step] = add_distortion(block, self.distortion, self.rng)
 
         self.size = i0 + step
         return step
+
+    def set_distortion(self, percent: float) -> float:
+        """Меняет искажение для новых точек. Возвращает применённое значение."""
+        self.distortion = max(0.0, min(200.0, float(percent)))
+        return self.distortion
 
     def roll(self, drop: int) -> int:
         """Сдвигает содержимое буфера влево, освобождая место справа.
@@ -212,11 +289,18 @@ class GrowingSeries:
         self.size = keep
         if self.kind == "Meander":
             self._last_y = float(self.y[keep - 1]) if keep else 0.0
+        elif self.kind == "Saw":
+            self._phase_base += drop * self.dx * self._periods_per_unit()
+        elif self.kind == "Sine":
+            self._phase_base += drop * self.dx * self._periods_per_unit_sine()
         return drop
 
     # ------------------------------------------------------------ доступ
     def _periods_per_unit(self) -> float:
         return 8.0 / (X_MAX - X_MIN)
+
+    def _periods_per_unit_sine(self) -> float:
+        return SINE_PERIODS / (X_MAX - X_MIN)
 
     def _phase_at(self, index: int) -> float:
         return float(max(0, index) * self.dx * self._periods_per_unit())

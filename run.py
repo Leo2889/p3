@@ -143,7 +143,7 @@ def reload_mode(cycles: int, target: str, kind: str, points: int) -> int:
 
 
 # ================================================================ ML / эталон
-def ml_mode(reference_kind: str, points: int) -> int:
+def ml_mode(reference_kind: str, points: int, methods=None) -> int:
     """Строит эталон и сравнивает с ним несколько искажённых вариантов."""
     import time as _time
 
@@ -160,27 +160,38 @@ def ml_mode(reference_kind: str, points: int) -> int:
     shift = max(1, n // 33)                          # ~3% длины
     shifted = np.concatenate([ref[shift:], np.full(shift, ref[-1])])
     scaled = ref * 1.2
-    noisy5 = ref + rng.standard_normal(n) * 0.05 * ref.std()
-    noisy20 = ref + rng.standard_normal(n) * 0.20 * ref.std()
     inverted = -ref
     other = chart_data.generate(
         next(k for k in chart_data.GRAPH_TYPES if k != reference_kind), points, rng
     )[1]
 
+    # Искажение задано в тех же процентах, что и ползунок в окне: 100 % —
+    # шум с амплитудой сигнала. Так цифра в отчёте совпадает с тем, что
+    # пользователь видит на экране.
     cases = [
         ("эталон (копия)", ref.copy()),
-        ("шум 5%", noisy5),
+        ("шум 5%", chart_data.add_distortion(ref, 5, rng)),
         ("сдвиг 3%", shifted),
         ("масштаб ×1.2", scaled),
-        ("шум 20%", noisy20),
+        ("шум 20%", chart_data.add_distortion(ref, 20, rng)),
+        ("шум 50%", chart_data.add_distortion(ref, 50, rng)),
         ("инверсия", inverted),
         (f"другой тип ({'не ' + reference_kind})", other),
     ]
-    results = [signal_ml.compare(ref, sig, label=label) for label, sig in cases]
+    results = [signal_ml.compare(ref, sig, label=label, methods=methods)
+               for label, sig in cases]
 
     print(signal_ml.format_table(results))
     print()
-    report = signal_ml.build_report(f"{reference_kind}, {points} точек", results)
+    table = signal_ml.format_metrics(results, methods)
+    if table:
+        print("МЕТОДЫ СРАВНЕНИЯ")
+        print(table)
+        print()
+    report = signal_ml.build_report(
+        f"{reference_kind}, {points} точек", results,
+        methods=signal_ml.resolve_methods(methods),
+    )
     out = ROOT / "logs" / f"ml_compare_{_time.strftime('%Y%m%d_%H%M%S')}.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(report, encoding="utf-8")
@@ -214,6 +225,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="сравнить полученные сигналы с эталоном (ML-метрики)")
     p.add_argument("--ml-ref", default="Meander", choices=list(chart_data.GRAPH_TYPES),
                    help="тип эталонного сигнала для --ml-compare")
+    p.add_argument("--ml-methods", default=None, metavar="СПИСОК",
+                   help="методы сравнения через запятую: corr, spearman, cosine, rmse, "
+                        "mae, mape, dtw, coherence, mutual_info, envelope "
+                        "(по умолчанию corr, spearman, cosine, rmse, dtw, coherence)")
     p.add_argument("--log-level", default="INFO",
                    help="уровень логирования loguru (DEBUG/INFO/WARNING/ERROR)")
     args = p.parse_args(argv)
@@ -224,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.compare:
         return compare_mode()
     if args.ml_compare:
-        return ml_mode(args.ml_ref, args.points)
+        return ml_mode(args.ml_ref, args.points, args.ml_methods)
     if args.scope:
         from ui_scope import main as scope_main
         return scope_main()

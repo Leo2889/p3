@@ -1,4 +1,4 @@
-﻿# ═══ ui_qt.py ════════════════════════════════════════════════════════════════
+# ═══ ui_qt.py ════════════════════════════════════════════════════════════════
 # ЧТО ДЕЛАЕТ : окно №2 — PyQt6 + FigureCanvasQTAgg
 # ЗАВИСИТ ОТ : session_controller, chart_render, cli_options, theme
 # ИСПОЛЬЗУЮТ  : запускается как python -m ui_qt
@@ -46,9 +46,11 @@ from PyQt6.QtWidgets import (                                            # noqa:
 import logging_setup
 import theme                                                 # noqa: E402
 from cli_options import build_parser                                      # noqa: E402
-from chart_data import GRAPH_TYPES, describe                            # noqa: E402
+from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe        # noqa: E402
 from chart_model import ViewPayload                                     # noqa: E402
 from session_controller import SessionController, SessionOptions              # noqa: E402
+import chart_live                                                       # noqa: E402
+import ui_dpi                                                           # noqa: E402
 from chart_render import (
     check_bounds, configure_matplotlib, enforce_clipping, style_axes,
 )  # noqa: E402
@@ -158,8 +160,13 @@ class QtCompareWindow(QMainWindow):
         self._labels: dict[str, QLabel] = {}
 
         self.setWindowTitle(theme.title_for(opts.toolkit))
-        self.resize(1280, 780)
-        self.setMinimumSize(1080, 660)
+        # Qt 6 сам масштабирует под devicePixelRatio; здесь только читаем
+        # реальный DPI монитора, чтобы показать его и не мельчить на 4K.
+        self._screen = ui_dpi.screen_info()
+        self.resize(ui_dpi.scaled(1280, self._screen.scale),
+                    ui_dpi.scaled(780, self._screen.scale))
+        self.setMinimumSize(ui_dpi.scaled(1080, self._screen.scale),
+                            ui_dpi.scaled(660, self._screen.scale))
         self.setStyleSheet(QSS)
 
         self._build_ui()
@@ -289,23 +296,34 @@ class QtCompareWindow(QMainWindow):
         self.cmb_speed.currentTextChanged.connect(self._on_speed_changed)
         grid.addWidget(self.cmb_speed, 2, 1)
 
+        grid.addWidget(QLabel("Искажение"), 3, 0)
+        self.cmb_distortion = QComboBox()
+        self.cmb_distortion.addItems([f"{p}%" for p in DISTORTION_CHOICES])
+        self.cmb_distortion.setCurrentText(f"{self.opts.distortion:.0f}%")
+        self.cmb_distortion.currentTextChanged.connect(self._on_distortion_changed)
+        grid.addWidget(self.cmb_distortion, 3, 1)
+
         self.chk_follow = QCheckBox("Следить за графиком")
         self.chk_follow.setChecked(True)
         self.chk_follow.toggled.connect(self._on_follow_toggled)
-        grid.addWidget(self.chk_follow, 3, 0, 1, 2)
+        grid.addWidget(self.chk_follow, 4, 0, 1, 2)
 
         self.btn_pause = QPushButton("Пауза")
         self.btn_pause.clicked.connect(self._on_pause_clicked)
-        grid.addWidget(self.btn_pause, 4, 0, 1, 2)
+        grid.addWidget(self.btn_pause, 5, 0, 1, 2)
 
         self.chk = QCheckBox(theme.CHK_STRESS)
         self.chk.setChecked(self._stress_on)
         self.chk.toggled.connect(self._on_stress_toggled)
-        grid.addWidget(self.chk, 5, 0, 1, 2)
+        grid.addWidget(self.chk, 6, 0, 1, 2)
 
         btn_show = _named(QPushButton(theme.BTN_SHOW), "accent")
         btn_show.clicked.connect(self._on_show_clicked)
-        grid.addWidget(btn_show, 6, 0, 1, 2)
+        grid.addWidget(btn_show, 7, 0, 1, 2)
+
+        btn_live = QPushButton(theme.BTN_LIVE)
+        btn_live.clicked.connect(self._on_live_browser)
+        grid.addWidget(btn_live, 8, 0, 1, 2)
         grid.setColumnStretch(1, 1)
 
         # --- масштаб -----------------------------------------------------
@@ -344,6 +362,7 @@ class QtCompareWindow(QMainWindow):
         self._row(grid, 1, "Перерисовок", "renders")
         self._row(grid, 2, "Последний кадр", "render_ms")
         self._row(grid, 3, "Нарушений клипа", "clip")
+        self._row(grid, 4, "Экран", "screen")
 
         # --- действия: две кнопки в один ряд -----------------------------
         actions = QHBoxLayout()
@@ -461,6 +480,25 @@ class QtCompareWindow(QMainWindow):
         self._timer_stress.setInterval(ms)
         self._log("INFO", f"Скорость появления точек: {ms} мс")
 
+    def _on_distortion_changed(self, text: str) -> None:
+        """Искажение в процентах: применяется к новым точкам, историю не трогает."""
+        try:
+            percent = float(text.replace("%", "").strip())
+        except ValueError:
+            return
+        self.ctrl.set_distortion(percent)
+        self._log("INFO", f"Искажение сигнала: {percent:.0f}% · история не переписана")
+
+    def _on_live_browser(self) -> None:
+        """Живой график в браузере: страница открывается один раз."""
+        if getattr(self, "_live", None) is None:
+            self._live = chart_live.LiveChart(title=theme.title_for(self.opts.toolkit))
+        self._live.interval_ms = max(100, int(self.opts.stress_interval_ms))
+        url = self._live.start()
+        self._live.update(self.ctrl.model.payload())
+        self._live.open()
+        self._log("OK", f"Живой график в браузере: {url} — обновляется сам")
+
     def _on_stress_toggled(self, enabled: bool) -> None:
         self._stress_on = enabled
         if enabled and getattr(self, "_paused", False):
@@ -506,9 +544,12 @@ class QtCompareWindow(QMainWindow):
             self.ctrl.opts.extra["canvas_px"] = (
                 f"{int(self.canvas.width() * dpr)}×{int(self.canvas.height() * dpr)}"
             )
+            if getattr(self, "_live", None) is not None and self._live.running:
+                self._live.update(payload)
             self.lbl_head.setText(
                 f"{payload.kind} · {payload.points_total} точек · зум {payload.zoom_label} "
-                f"· в кадре {payload.points_visible} · {ms:.1f} мс"
+                f"· в кадре {payload.points_visible} · {payload.distortion_label} "
+                f"· {ms:.1f} мс"
             )
             self.lbl_zoom.setText(
                 f"Масштаб {payload.zoom_label} · окно {payload.points_visible} из "
@@ -560,6 +601,7 @@ class QtCompareWindow(QMainWindow):
     # ============================================================== таймеры
     def _start_session(self) -> None:
         self.ctrl.start()
+        self._labels["screen"].setText(self._screen.label())
         self._timer_mem.start()
         if self._stress_on:
             self._timer_stress.start()
@@ -597,6 +639,8 @@ class QtCompareWindow(QMainWindow):
             print(traceback.format_exc())
 
         self.ctrl.shutdown()
+        if getattr(self, "_live", None) is not None:
+            self._live.stop()
         self.bridge.blockSignals(True)
         try:
             self.fig.clear()
@@ -620,6 +664,7 @@ def make_options(args) -> SessionOptions:
         auto_stress=args.stress,
         growth=args.growth,
         growth_step=args.growth_step,
+        distortion=getattr(args, "distortion", 0.0),
     )
 
 

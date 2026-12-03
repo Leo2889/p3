@@ -32,6 +32,9 @@ def build_parser(description: str) -> argparse.ArgumentParser:
                    help="пересобирать кадр целиком (старое поведение)")
     p.add_argument("--growth-step", type=float, default=0.07, metavar="0.07",
                    help="доля новых точек за шаг роста (по умолчанию 7%%)")
+    p.add_argument("--distortion", type=float, default=data_mod.DISTORTION_DEFAULT,
+                   metavar="PCT",
+                   help="искажение сигнала в процентах 0…100 (по умолчанию 0)")
     p.add_argument("--log-level", default="INFO",
                    choices=["DEBUG", "INFO", "WARNING", "ERROR"],
                    help="уровень логирования loguru (по умолчанию INFO)")

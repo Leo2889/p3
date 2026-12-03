@@ -40,6 +40,7 @@ from matplotlib.figure import Figure
 import chart_data
 import logging_setup
 import theme as th
+import ui_dpi
 
 LOG = logging_setup.logger
 
@@ -265,7 +266,9 @@ class ScopeWindow(tk.Tk):
         super().__init__()
         self.title("Осциллограф: линия дописывается, вид не сбрасывается")
         self.configure(bg=th.BG)
-        self.geometry("1420x980")
+        self._screen = ui_dpi.apply_tk(self)
+        self.geometry(f"{ui_dpi.scaled(1420, self._screen.scale)}"
+                      f"x{ui_dpi.scaled(980, self._screen.scale)}")
 
         self._running = True
         self._growth = tk.BooleanVar(value=True)
@@ -294,6 +297,16 @@ class ScopeWindow(tk.Tk):
 
         ttk.Checkbutton(head, text="Камера за графиком", variable=self._follow,
                         command=self._on_follow).pack(side="left", padx=10)
+
+        # Искажение общее для трёх панелей: удобно сравнивать типы при
+        # одинаковом уровне шума — видно, какой сигнал «держит» помеху хуже.
+        ttk.Label(head, text="Искажение:").pack(side="left", padx=(6, 2))
+        self._distortion = tk.StringVar(value="0%")
+        dist = ttk.Combobox(head, textvariable=self._distortion, state="readonly",
+                            width=6,
+                            values=[f"{p}%" for p in chart_data.DISTORTION_CHOICES])
+        dist.pack(side="left")
+        dist.bind("<<ComboboxSelected>>", lambda _e: self._on_distortion())
         ttk.Label(head, textvariable=self._status).pack(side="left", padx=14)
 
         self.panels: list[ScopePanel] = []
@@ -323,6 +336,16 @@ class ScopeWindow(tk.Tk):
 
     def _toggle(self) -> None:
         LOG.info("Рост точек: {}", "вкл" if self._growth.get() else "выкл")
+
+    def _on_distortion(self) -> None:
+        """Единое искажение для всех трёх панелей — только на новые точки."""
+        try:
+            percent = float(self._distortion.get().replace("%", "").strip())
+        except ValueError:
+            return
+        for panel in self.panels:
+            panel.series.set_distortion(percent)
+        LOG.info("Искажение на всех панелях: {:.0f}%", percent)
 
     def _on_speed(self) -> None:
         """Период появления новых точек — без перезапуска окна."""

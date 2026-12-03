@@ -1,4 +1,4 @@
-﻿# ═══ ui_wx.py ════════════════════════════════════════════════════════════════
+# ═══ ui_wx.py ════════════════════════════════════════════════════════════════
 # ЧТО ДЕЛАЕТ : окно №3 — wxPython + FigureCanvasWxAgg
 # ЗАВИСИТ ОТ : session_controller, chart_render, cli_options, theme
 # ИСПОЛЬЗУЮТ  : запускается как python -m ui_wx
@@ -40,9 +40,11 @@ from wx.lib.buttons import GenButton                            # noqa: E402
 import logging_setup
 import theme                                        # noqa: E402
 from cli_options import build_parser                              # noqa: E402
-from chart_data import GRAPH_TYPES, describe                     # noqa: E402
+from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe  # noqa: E402
 from chart_model import ViewPayload                              # noqa: E402
 from session_controller import SessionController, SessionOptions       # noqa: E402
+import chart_live                                                # noqa: E402
+import ui_dpi                                                    # noqa: E402
 from chart_render import (
     check_bounds, configure_matplotlib, enforce_clipping, style_axes,
 )  # noqa: E402
@@ -70,7 +72,13 @@ class WxCompareFrame(wx.Frame):
         self._labels: dict[str, wx.StaticText] = {}
         self._call_later: wx.CallLater | None = None
 
-        self.SetMinSize((1080, 660))
+        # DPI: wx умеет FromDIP, но размер окна задаём вручную, иначе
+        # на 150 % окно открывается маленьким для своих же шрифтов.
+        self._screen = ui_dpi.screen_info()
+        self.SetSize((ui_dpi.scaled(1280, self._screen.scale),
+                      ui_dpi.scaled(780, self._screen.scale)))
+        self.SetMinSize((ui_dpi.scaled(1080, self._screen.scale),
+                         ui_dpi.scaled(660, self._screen.scale)))
         self.SetBackgroundColour(theme.BG)
         self._build_ui()
         self._connect_events()
@@ -193,8 +201,23 @@ class WxCompareFrame(wx.Frame):
         self.lbl_kind_hint.SetFont(_font(8))
         grid.Add(self.lbl_kind_hint, (1, 0), (1, 2), wx.TOP, 4)
 
+        # Искажение в процентах: шум накладывается только на новые точки.
+        dist_row = wx.BoxSizer(wx.HORIZONTAL)
+        dist_row.Add(wx.StaticText(card, label="Искажение"), 0,
+                     wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.cmb_distortion = wx.ComboBox(
+            card, choices=[f"{p}%" for p in DISTORTION_CHOICES], style=wx.CB_READONLY)
+        self.cmb_distortion.SetValue(f"{self.opts.distortion:.0f}%")
+        self.cmb_distortion.Bind(wx.EVT_COMBOBOX, self._on_distortion_changed)
+        dist_row.Add(self.cmb_distortion, 1, wx.EXPAND)
+        grid.Add(dist_row, (2, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
         self.btn_show = self._button(card, theme.BTN_SHOW, accent=True)
-        grid.Add(self.btn_show, (2, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+        grid.Add(self.btn_show, (3, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        self.btn_live = self._button(card, theme.BTN_LIVE)
+        self.btn_live.Bind(wx.EVT_BUTTON, self._on_live_browser)
+        grid.Add(self.btn_live, (4, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
         lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
         block, grid, card = self._card(side, theme.SEC_ZOOM)
@@ -216,6 +239,7 @@ class WxCompareFrame(wx.Frame):
         self._row(grid, card, 1, "Перерисовок", "renders")
         self._row(grid, card, 2, "Последний кадр", "render_ms")
         self._row(grid, card, 3, "Нарушений клипа", "clip")
+        self._row(grid, card, 4, "Экран", "screen")
         lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
         self.chk_stress = wx.CheckBox(side, label=theme.CHK_STRESS)
@@ -388,6 +412,25 @@ class WxCompareFrame(wx.Frame):
             self._timer_stress.Start(ms)
         self._log("INFO", f"Скорость появления точек: {ms} мс")
 
+    def _on_distortion_changed(self, _evt=None) -> None:
+        """Искажение в процентах: новые точки шумные, старые не переписаны."""
+        try:
+            percent = float(self.cmb_distortion.GetValue().replace("%", "").strip())
+        except ValueError:
+            return
+        self.ctrl.set_distortion(percent)
+        self._log("INFO", f"Искажение сигнала: {percent:.0f}% · история не переписана")
+
+    def _on_live_browser(self, _evt=None) -> None:
+        """Живой график в браузере: страница обновляется сама."""
+        if getattr(self, "_live", None) is None:
+            self._live = chart_live.LiveChart(title=theme.title_for(self.opts.toolkit))
+        self._live.interval_ms = max(100, int(self.opts.stress_interval_ms))
+        url = self._live.start()
+        self._live.update(self.ctrl.model.payload())
+        self._live.open()
+        self._log("OK", f"Живой график в браузере: {url} — обновляется сам")
+
     def _on_stress_toggled(self, _evt) -> None:
         self._stress_on = self.chk_stress.GetValue()
         if self._stress_on and getattr(self, "_paused", False):
@@ -434,9 +477,12 @@ class WxCompareFrame(wx.Frame):
             self.ctrl.record_render(ms, payload.points_visible, violations)
             size = self.canvas.GetClientSize()
             self.ctrl.opts.extra["canvas_px"] = f"{size.width}×{size.height}"
+            if getattr(self, "_live", None) is not None and self._live.running:
+                self._live.update(payload)
             self.lbl_head.SetLabel(
                 f"{payload.kind} · {payload.points_total} точек · зум {payload.zoom_label} "
-                f"· в кадре {payload.points_visible} · {ms:.1f} мс"
+                f"· в кадре {payload.points_visible} · {payload.distortion_label} "
+                f"· {ms:.1f} мс"
             )
             self.lbl_zoom.SetLabel(
                 f"Масштаб {payload.zoom_label} · окно {payload.points_visible} из "
@@ -494,6 +540,7 @@ class WxCompareFrame(wx.Frame):
     # ============================================================== таймеры
     def _start_session(self) -> None:
         self.ctrl.start()
+        self._set("screen", self._screen.label())
         self._timer_mem.Start(self.opts.sample_interval_ms)
         if self._stress_on:
             self._timer_stress.Start(self.opts.stress_interval_ms)
@@ -531,6 +578,8 @@ class WxCompareFrame(wx.Frame):
             print(traceback.format_exc())
 
         self.ctrl.shutdown()
+        if getattr(self, "_live", None) is not None:
+            self._live.stop()
         try:
             self.fig.clear()
         except Exception:  # noqa: BLE001
@@ -552,10 +601,12 @@ def make_options(args) -> SessionOptions:
         auto_stress=args.stress,
         growth=args.growth,
         growth_step=args.growth_step,
+        distortion=getattr(args, "distortion", 0.0),
     )
 
 
 def main(argv: list[str] | None = None) -> int:
+    ui_dpi.enable_awareness()      # до wx.App: иначе Windows зафиксирует режим
     args = build_parser("Matplotlib GUI Compare — wxPython + WXAgg").parse_args(argv)
     logging_setup.setup(args.log_dir, level=args.log_level)
     app = wx.App(False)

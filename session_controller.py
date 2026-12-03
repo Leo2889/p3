@@ -43,6 +43,7 @@ class SessionOptions:
     auto_stress: bool = False
     growth: bool = True                  # по умолчанию дописываем, а не пересобираем
     growth_step: float = data_mod.GROWTH_STEP
+    distortion: float = data_mod.DISTORTION_DEFAULT   # искажение сигнала, %
     extra: dict = field(default_factory=dict)
 
 
@@ -51,7 +52,9 @@ class SessionController:
 
     def __init__(self, opts: SessionOptions) -> None:
         self.opts = opts
-        self.model = PlotModel(n_points=opts.n_points, seed=opts.seed)
+        self.model = PlotModel(
+            n_points=opts.n_points, seed=opts.seed, distortion=opts.distortion
+        )
         self.probe = MemoryProbe()
         self.diag = Diagnostics(opts.toolkit)
         self.log = SessionLog(opts.toolkit, opts.log_dir)
@@ -94,6 +97,12 @@ class SessionController:
     def show_graph(self, kind: str | None = None) -> ViewPayload:
         """Слот кнопки «Показать график»."""
         return self.model.generate(kind)
+
+    def set_distortion(self, percent: float) -> ViewPayload:
+        """Слот селектора «Искажение, %»."""
+        payload = self.model.set_distortion(percent)
+        self.diag.info(f"Искажение сигнала: {self.model.distortion:.0f}%")
+        return payload
 
     def zoom_in(self) -> ViewPayload | None:
         payload = self.model.zoom_in()
@@ -168,7 +177,8 @@ class SessionController:
         extra = [
             "КОНФИГУРАЦИЯ ПРОГОНА",
             "─" * 78,
-            f"Тип графика     : {self.model.kind} (переключение кнопками Random/Meander/Saw)",
+            f"Тип графика     : {self.model.kind} (переключение в списке типов)",
+            f"Искажение       : {self.model.distortion:.0f}% (аддитивный шум к сигналу)",
             f"Точек на кадр   : {self.opts.n_points}",
             *([f"Пикселей в кадре : {self.opts.extra['canvas_px']} px"]
               if self.opts.extra.get("canvas_px") else []),

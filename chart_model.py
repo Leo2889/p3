@@ -53,10 +53,15 @@ class ViewPayload:
     points_total: int
     points_visible: int
     zoom_steps: int
+    distortion: float = 0.0
 
     @property
     def zoom_label(self) -> str:
         return "1×" if self.zoom_steps == 0 else f"{ZOOM_FACTOR ** self.zoom_steps:.0f}×"
+
+    @property
+    def distortion_label(self) -> str:
+        return f"искажение {self.distortion:.0f}%"
 
 
 class PlotModel:
@@ -67,16 +72,21 @@ class PlotModel:
         n_points: int = data_mod.N_POINTS,
         seed: int | None = None,
         max_factor: int = data_mod.GROWTH_MAX_FACTOR,
+        distortion: float = data_mod.DISTORTION_DEFAULT,
     ) -> None:
         self.n_points = int(n_points)
         self.rng = np.random.default_rng(seed)
+        #: Искажение в процентах — общее для всего ряда, меняется на лету.
+        self.distortion = max(0.0, float(distortion))
 
         self.data_changed = Signal("data_changed")   # (ViewPayload)
         self.view_changed = Signal("view_changed")   # (ViewPayload)
 
         self.kind: str = data_mod.GRAPH_TYPES[0]
         # Буфер выделяется один раз; рост = запись в свободный хвост.
-        self.series = data_mod.GrowingSeries(self.kind, self.n_points, self.rng, max_factor)
+        self.series = data_mod.GrowingSeries(
+            self.kind, self.n_points, self.rng, max_factor, self.distortion
+        )
         self._sync_views()
 
         # Полный домен по X — постоянный: он задан ёмкостью буфера, а не данными.
@@ -87,7 +97,7 @@ class PlotModel:
         # Домен по Y: берём теоретический диапазон генератора (чтобы шкала не
         # расширялась на первых же новых точках) и расширяем под фактические данные.
         self.y_domain: tuple[float, float] = self._merge_domain(
-            data_mod.expected_range(self.kind), self._domain_from(self._y)
+            data_mod.expected_range(self.kind, self.distortion), self._domain_from(self._y)
         )
 
         # Окно просмотра в долях домена: центр по X и по Y, плюс зум.
@@ -152,11 +162,26 @@ class PlotModel:
         self.series.reset(self.kind)
         self._sync_views()
         self.y_domain = self._merge_domain(
-            data_mod.expected_range(self.kind), self._domain_from(self._y)
+            data_mod.expected_range(self.kind, self.distortion), self._domain_from(self._y)
         )
         payload = self.payload()
         self.data_changed.emit(payload)
         return payload
+
+    def set_distortion(self, percent: float) -> ViewPayload:
+        """Меняет искажение в процентах, не переписывая историю.
+
+        Уже нарисованные точки остаются такими, какими были: шум появляется
+        на новых. Это видно на графике — линия меняет «толщину» с этого места,
+        и сразу понятно, откуда началось ухудшение сигнала.
+        """
+        self.distortion = self.series.set_distortion(percent)
+        # Диапазон по Y расширяем под новый размах шума, но не сужаем:
+        # иначе шкала «дёргалась» бы при каждом изменении искажения.
+        self.y_domain = self._merge_domain(
+            self.y_domain, data_mod.expected_range(self.kind, self.distortion)
+        )
+        return self._emit_view()
 
     def advance(self, fraction: float = data_mod.GROWTH_STEP) -> ViewPayload | None:
         """Дописывает точки в конец ряда. Перегенерации нет никогда.
@@ -358,6 +383,7 @@ class PlotModel:
             points_total=int(self._x.size),
             points_visible=int(xv.size),
             zoom_steps=self.zoom_steps,
+            distortion=self.distortion,
         )
 
     def _emit_view(self) -> ViewPayload:

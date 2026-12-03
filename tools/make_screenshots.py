@@ -185,7 +185,7 @@ def _args() -> argparse.Namespace:
     return argparse.Namespace(
         points=4096, interval=1000, stress_interval=200, stress=True,
         duration=0.0, log_dir=str(ROOT / "logs"), seed=11, growth=True,
-        growth_step=0.07, log_level="ERROR",
+        growth_step=0.07, distortion=0.0, log_level="ERROR",
     )
 
 
@@ -239,6 +239,46 @@ def shot_plotly() -> None:
     snap(0, "05-plotly", whole_window=image)
 
 
+def shot_live() -> None:
+    """Снимок живой страницы: сервер работает, пока браузер её снимает."""
+    import subprocess
+
+    import chart_live
+    import logging_setup
+    from chart_model import PlotModel
+
+    logging_setup.setup(ROOT / "logs", level="ERROR", file=False)
+    browser = next((b for b in BROWSERS if Path(b).exists()), None)
+    if not browser:
+        print("  пропущено: не найден Chrome/Edge для headless-снимка")
+        return
+
+    model = PlotModel(n_points=1024, seed=7, distortion=10.0)
+    model.generate("Sine")
+    for _ in range(6):
+        model.advance(0.07)
+
+    live = chart_live.LiveChart(title="Sine · живой график", interval_ms=350)
+    url = live.start()
+    live.update(model.payload())
+    try:
+        png = OUT / "_live_tmp.png"
+        OUT.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+             "--window-size=1280,800", "--virtual-time-budget=6000",
+             f"--screenshot={png}", url],
+            check=False, timeout=120, capture_output=True,
+        )
+        if not png.exists():
+            print("  пропущено: браузер не сделал снимок")
+            return
+        snap(0, "06-live", whole_window=Image.open(png).convert("RGB"))
+        png.unlink(missing_ok=True)
+    finally:
+        live.stop()
+
+
 # ───────────────────────────────────────────────────────────── главное
 SHOTS = {
     "tk": ("Tkinter", shot_tk),
@@ -246,6 +286,7 @@ SHOTS = {
     "wx": ("wxPython", shot_wx),
     "scope": ("Осциллограф", shot_scope),
     "plotly": ("Интерактивный plotly", shot_plotly),
+    "live": ("Живой график в браузере", shot_live),
 }
 
 
