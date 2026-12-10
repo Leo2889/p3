@@ -23,6 +23,7 @@
 | `chart_model` | держит данные и окно зума; считает пределы осей так, что линия не может выйти за рамку | `chart_data`, `signals` |
 | `signal_ml` | сравнение с эталоном: выравнивание по сдвигу и 10 метрик похожести (Пирсон, Спирмен, косинус, RMSE, MAE, MAPE, DTW, когерентность, взаимная информация, огибающие) | numpy (scikit-learn — опционально) |
 | `chart_render` | включает клиппинг matplotlib, численно проверяет кадр, оформляет оси | numpy, matplotlib |
+| `chart_grid` | три графика одной библиотеки (искажение, оригинал, наложение) и режим «1 график» (два сигнала + полоса разницы); оси и линии создаются один раз, переключение — `set_visible` | numpy, matplotlib, `chart_model.ViewPayload`, `theme` |
 | `memory_probe` | снимает RSS/RAM процесса и считает тренд утечки в МБ/час по хвосту сессии | psutil |
 | `session_diagnostics` | копит события, тайминги кадров, собирает текст отчёта и вердикт | `signals`, `logging_setup` |
 | `session_files` | пишет CSV с замерами, JSON-сводку и TXT-отчёт | `memory_probe` |
@@ -39,9 +40,9 @@
 | `ui_dpi` | режим DPI для Windows, DPI монитора, коэффициент масштаба, `tk scaling` и пересчёт размеров окна | ctypes (только stdlib) |
 | `module_reloader` | выгружает модуль из памяти целиком, собирает мусор, импортирует заново, меряет RSS | `logging_setup` |
 | `logging_setup` | одна настройка loguru: консоль, файл с ротацией, мост из stdlib `logging`, sink'и для окон | loguru |
-| `ui_tk` | окно №1: Tkinter + `FigureCanvasTkAgg`, рамка через `place` | `session_controller`, `chart_render`, `ui_dpi`, `chart_live` |
-| `ui_qt` | окно №2: PyQt6 + `FigureCanvasQTAgg`, нативные сигналы | `session_controller`, `chart_render`, `ui_dpi`, `chart_live` |
-| `ui_wx` | окно №3: wxPython + `FigureCanvasWxAgg`, sizer-раскладка | `session_controller`, `chart_render`, `ui_dpi`, `chart_live` |
+| `ui_tk` | окно №1: Tkinter + `FigureCanvasTkAgg`, рамка через `place` | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
+| `ui_qt` | окно №2: PyQt6 + `FigureCanvasQTAgg`, нативные сигналы | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
+| `ui_wx` | окно №3: wxPython + `FigureCanvasWxAgg`, sizer-раскладка | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
 | `ui_scope` | осциллограф: три панели, общий селектор искажения, свой зум и прокрутка на каждой | `chart_model`, `ui_dpi`, `theme` |
 | `ui_dashboard` | совместимый вход `--dashboard` в то же окно, что и `--scope`: реэкспорт `ui_scope`, без второй реализации | `ui_scope` |
 | `ui_launcher` | лаунчер: три окна, интерактивный график, живой график, кнопка горячей перезагрузки | `app_registry`, `chart_interactive`, `chart_live`, `module_reloader`, `logging_setup`, `ui_dpi` |
@@ -227,3 +228,4 @@ logger.info("...")  ─┬─► консоль (stdout, цветной коро
 фактического разброса (5/20/50 %), неизменность истории, расширение Y на 3σ,
 живой сервер (рост точек между запросами, остановка), реестр из 10 методов,
 различение «копия / шум 50 % / другой тип», наличие таблицы методов в отчёте.
+

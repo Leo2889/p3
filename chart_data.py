@@ -174,6 +174,10 @@ class GrowingSeries:
 
     Продолжение сигнала стыкуется с последним значением (меандр идёт от
     ``y[-1]``, пила продолжает фазу), поэтому разрывов в линии нет.
+
+    С появлением сравнения «оригинал / искажение» в буфере два ряда:
+    ``clean`` — чистый сигнал, ``y`` — он же плюс шум. Разница ``y - clean``
+    и есть то искажение, которое показывает третий график.
     """
 
     def __init__(
@@ -193,7 +197,10 @@ class GrowingSeries:
         self.distortion = max(0.0, float(distortion))
 
         self.x = np.empty(self.capacity, dtype=np.float64)
+        #: Искажённый ряд (сигнал + шум) — то, что рисовалось до появления сравнения.
         self.y = np.empty(self.capacity, dtype=np.float64)
+        #: Чистый ряд без шума — эталон для наложения и разницы.
+        self.clean = np.empty(self.capacity, dtype=np.float64)
         self.size = 0
         self.dx = (X_MAX - X_MIN) / (self.n0 - 1)
 
@@ -209,11 +216,14 @@ class GrowingSeries:
         """Стартовый отрезок: ровно ``n0`` точек, как раньше."""
         if kind is not None:
             self.kind = kind
-        x, y = generate(self.kind, self.n0, self.rng, self.distortion)
+        # Сначала чистый ряд, потом шум: порядок обращений к rng тот же,
+        # что и раньше, поэтому --seed даёт прежнюю картинку.
+        x, clean = generate(self.kind, self.n0, self.rng, 0.0)
         self.x[: self.n0] = x
-        self.y[: self.n0] = y
+        self.clean[: self.n0] = clean
+        self.y[: self.n0] = add_distortion(clean, self.distortion, self.rng)
         self.size = self.n0
-        self._last_y = float(y[-1])
+        self._last_y = float(clean[-1])
         self._phase = self._phase_at(self.size - 1)
         self._phase_base = 0.0
 
@@ -260,8 +270,10 @@ class GrowingSeries:
             block = 2.0 * frac - 1.0
             self._phase = float(phase[-1])
 
+        # Чистый участок сохраняем отдельно: он нужен для наложения и разницы.
         # Искажение накладывается только на новый участок: то, что уже
         # нарисовано, остаётся ровно таким, каким было.
+        self.clean[i0 : i0 + step] = block
         self.y[i0 : i0 + step] = add_distortion(block, self.distortion, self.rng)
 
         self.size = i0 + step
@@ -285,10 +297,12 @@ class GrowingSeries:
         # y сдвигаем, x пересобираем как обычную сетку от нуля: иначе после
         # сдвига значения уехали бы вправо и вышли за домен.
         self.y[:keep] = self.y[drop : self.size]
+        self.clean[:keep] = self.clean[drop : self.size]
         self.x[:keep] = X_MIN + np.arange(keep, dtype=np.float64) * self.dx
         self.size = keep
         if self.kind == "Meander":
-            self._last_y = float(self.y[keep - 1]) if keep else 0.0
+            # Состояние блуждания ведём по чистому ряду — шум в него не входит.
+            self._last_y = float(self.clean[keep - 1]) if keep else 0.0
         elif self.kind == "Saw":
             self._phase_base += drop * self.dx * self._periods_per_unit()
         elif self.kind == "Sine":
@@ -310,3 +324,7 @@ class GrowingSeries:
 
     def y_view(self) -> np.ndarray:
         return self.y[: self.size]
+
+    def clean_view(self) -> np.ndarray:
+        """Срез чистого ряда — эталон для наложения и разницы."""
+        return self.clean[: self.size]

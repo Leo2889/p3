@@ -7,6 +7,10 @@
 
 Особенности реализации
 ----------------------
+* **Три графика вместо одного.** Раскладку осей («искажение», «оригинал»,
+  «наложение») и режим «один график + разница» берёт на себя
+  :mod:`chart_grid` — один и тот же модуль для Tk, Qt и wx. Клик по любому
+  графику переключает вид, не открывая новых окон.
 * **Жёсткая рамка.** Canvas не «плавает» в layout: виджет matplotlib
   размещается через ``place`` с отрицательной дельтой
   (``relwidth=1`` + ``width=-4``), то есть его размер ВСЕГДА равен
@@ -14,7 +18,7 @@
   не может растянуть его больше родителя.
 * **Клиппинг.** ``Line2D.set_clip_path(ax.patch)`` + ``clip_box``
   включаются явно, а после каждого кадра выполняется численная проверка
-  ``check_bounds()``; нарушения попадают в отчёт.
+  ``chart_grid.render()``; нарушения попадают в отчёт.
 * **Без утечек.** Объект ``Line2D`` создаётся ОДИН раз; обновление идёт
   через ``set_data``. Таймеры ``after`` отменяются при закрытии,
   сигналы очищаются, ``Figure`` уничтожается.
@@ -57,12 +61,11 @@ from cli_options import build_parser                               # noqa: E402
 from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe  # noqa: E402
 from chart_model import ViewPayload                              # noqa: E402
 from session_controller import SessionController, SessionOptions       # noqa: E402
+import chart_grid                                                # noqa: E402
 import chart_live                                                # noqa: E402
 import ui_dpi                                                    # noqa: E402
 from signals import Signal, SignalGroup                     # noqa: E402
-from chart_render import (
-    check_bounds, configure_matplotlib, enforce_clipping, style_axes,
-)  # noqa: E402
+from chart_render import configure_matplotlib                # noqa: E402
 
 
 class AppSignals(SignalGroup):
@@ -151,6 +154,9 @@ class TkCompareApp(tk.Tk):
         self.var_follow = tk.BooleanVar(value=True)
         self.var_distortion = tk.StringVar(value=f"{self.opts.distortion:.0f}%")
         self.var_screen = tk.StringVar(value=self._screen.label())
+        # Вид: три графика сразу или один крупный с полосой разницы.
+        self.var_view = tk.StringVar(value=chart_grid.label_for(chart_grid.MODE_THREE))
+        self.var_hint = tk.StringVar(value=theme.HINT_CLIP)
 
     def _build_styles(self) -> None:
         st = ttk.Style(self)
@@ -218,7 +224,7 @@ class TkCompareApp(tk.Tk):
 
         ttk.Label(left, textvariable=self.var_head, style="Head.TLabel").grid(
             row=0, column=0, sticky="w", pady=(0, 6))
-        ttk.Label(left, text=theme.HINT_CLIP, style="Hint.TLabel").grid(
+        ttk.Label(left, textvariable=self.var_hint, style="Hint.TLabel").grid(
             row=2, column=0, sticky="w", pady=(6, 0))
 
         # --- Жёсткая рамка графика -------------------------------------
@@ -234,16 +240,9 @@ class TkCompareApp(tk.Tk):
         # остаются того же физического размера, что и подписи виджетов.
         self.fig = Figure(figsize=(8.4, 5.2), dpi=96 * self._scale,
                           facecolor=theme.PLOT_BG)
-        # Явный rect внутри figure: axes не может выйти за её пределы.
-        self.ax = self.fig.add_axes(theme.AXES_RECT)
-        style_axes(self.ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED,
-                   title=GRAPH_TYPES[0])
-        # Единственный Line2D на всё время жизни окна (set_data, не plot).
-        (self.line,) = self.ax.plot(
-            [], [], color=theme.LINE, linewidth=1.1, antialiased=True,
-            clip_on=True, zorder=3, label="signal",
-        )
-        enforce_clipping(self.ax, [self.line])
+        # Три графика и режим «один график + разница» — общий модуль для всех
+        # окон. Оси и линии создаются здесь ОДИН раз, дальше только set_data.
+        self.grid = chart_grid.ChartGrid(self.fig)
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.plot_shell)
         self.canvas_widget = self.canvas.get_tk_widget()
@@ -263,6 +262,8 @@ class TkCompareApp(tk.Tk):
         self.canvas_widget.bind("<MouseWheel>", self._on_wheel)
         self.canvas_widget.bind("<Button-4>", lambda _e: self.signals.zoom_in.emit())
         self.canvas_widget.bind("<Button-5>", lambda _e: self.signals.zoom_out.emit())
+        # Клик по графику — «показать один график», клик ещё раз — назад.
+        self.grid.connect(self.canvas, self._on_view_mode)
 
     # ------------------------------------------------- полосы прокрутки
     def _on_hscroll(self, *args) -> None:
@@ -327,6 +328,15 @@ class TkCompareApp(tk.Tk):
         ttk.Label(card, textvariable=self.var_kind_hint, style="CardHint.TLabel").grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(3, 5))
 
+        # Вид: три графика сразу или один крупный с полосой разницы.
+        # То же самое делает клик по любому графику — селектор лишь дублирует.
+        ttk.Label(card, text="Вид", style="CardHint.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(0, 0))
+        view = ttk.Combobox(card, textvariable=self.var_view, state="readonly",
+                            width=12, values=[chart_grid.label_for(m)
+                                              for m in chart_grid.MODE_CHOICES])
+        view.grid(row=2, column=1, sticky="e")
+        view.bind("<<ComboboxSelected>>", lambda _e: self._on_view_changed())
 
         # Скорость появления точек: период авто-перерисовки.
         ttk.Label(card, text="Скорость", style="CardHint.TLabel").grid(
@@ -518,6 +528,33 @@ class TkCompareApp(tk.Tk):
         self.var_kind_hint.set(describe(self.var_kind.get()))
         self.signals.show_graph.emit(self.var_kind.get())
 
+    # ------------------------------------------------------- вид: 3 или 1
+    def _on_view_changed(self) -> None:
+        """Селектор «Вид»: переключение раскладки без перезапуска окна."""
+        mode = chart_grid.mode_for_label(self.var_view.get())
+        self.grid.set_mode(mode)
+        self._log("INFO", f"Вид: {chart_grid.MODE_HINTS[mode]}")
+        self._redraw()
+
+    def _on_view_mode(self, mode: str) -> None:
+        """Клик по графику: синхронизирует селектор и перерисовывает кадр.
+
+        ``set_mode`` идемпотентен, поэтому повторный вызов безопасен и
+        состояние сетки совпадает с подписью в любом случае.
+        """
+        self.grid.set_mode(mode)
+        self.var_view.set(chart_grid.label_for(mode))
+        self._log("INFO", f"Вид: {chart_grid.MODE_HINTS[mode]}")
+        self._redraw()
+
+    def _redraw(self) -> None:
+        """Перерисовать последний кадр в новом виде (данные не трогаются)."""
+        payload = getattr(self, "_last_payload", None)
+        if payload is None and getattr(self, "ctrl", None) is not None:
+            payload = self.ctrl.model.payload()
+        if payload is not None:
+            self._render(payload)
+
     def _on_distortion_changed(self) -> None:
         """Искажение в процентах: применяется к новым точкам."""
         raw = self.var_distortion.get().replace("%", "").strip()
@@ -549,16 +586,13 @@ class TkCompareApp(tk.Tk):
         """Слот кадра: единственное место, где трогаем matplotlib."""
         try:
             t0 = time.perf_counter()
+            self._last_payload = payload
 
-            self.line.set_data(payload.x, payload.y)
-            self.ax.set_xlim(payload.xlim)
-            self.ax.set_ylim(payload.ylim)
+            # Кадр уходит во все графики текущего вида: данные, пределы,
+            # заголовки, клиппинг и численная проверка кадра — внутри сетки.
             self._update_scrollbars()
-            self.ax.set_title(f"{payload.kind} · {payload.points_visible:,} точек в кадре"
-                              .replace(",", " "))
-            # Клиппинг подтверждаем после каждой смены данных/лимитов.
-            enforce_clipping(self.ax, [self.line])
-            violations = check_bounds(payload.xlim, payload.ylim, payload.x, payload.y)
+            violations = self.grid.render(payload)
+            self.var_hint.set(f"{self.grid.summary()} · {theme.HINT_CLIP}")
 
             self.canvas.draw()   # синхронно: нужно для честного замера кадра
             ms = (time.perf_counter() - t0) * 1000.0

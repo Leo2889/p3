@@ -49,11 +49,10 @@ from cli_options import build_parser                                      # noqa
 from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe        # noqa: E402
 from chart_model import ViewPayload                                     # noqa: E402
 from session_controller import SessionController, SessionOptions              # noqa: E402
+import chart_grid                                                       # noqa: E402
 import chart_live                                                       # noqa: E402
 import ui_dpi                                                           # noqa: E402
-from chart_render import (
-    check_bounds, configure_matplotlib, enforce_clipping, style_axes,
-)  # noqa: E402
+from chart_render import configure_matplotlib                    # noqa: E402
 
 
 QSS = f"""
@@ -217,14 +216,13 @@ class QtCompareWindow(QMainWindow):
         # Раскладка создаётся ниже (QGridLayout), чтобы влезли полосы прокрутки.
 
         self.fig = Figure(figsize=(8.4, 5.2), dpi=100, facecolor=theme.PLOT_BG)
-        self.ax = self.fig.add_axes(theme.AXES_RECT)
-        style_axes(self.ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED,
-                   title=GRAPH_TYPES[0])
-        (self.line,) = self.ax.plot([], [], color=theme.LINE, linewidth=1.1,
-                                    antialiased=True, clip_on=True, zorder=3)
-        enforce_clipping(self.ax, [self.line])
+        # Три графика и режим «один график + разница» — общий модуль chart_grid,
+        # поэтому раскладка и цвета совпадают с Tk- и wx-вариантами.
+        self.grid = chart_grid.ChartGrid(self.fig)
 
         self.canvas = ZoomCanvas(self.fig, self._wheel_zoom)
+        # Клик по графику открывает сравнение, повторный — возвращает сетку.
+        self.grid.connect(self.canvas, self._on_view_mode)
         # Сетка вместо вертикального слоя: canvas + две полосы прокрутки.
         grid = QGridLayout(frame)
         grid.setContentsMargins(2, 2, 2, 2)
@@ -244,7 +242,9 @@ class QtCompareWindow(QMainWindow):
         grid.setColumnStretch(0, 1)
         lay.addWidget(frame, 1)
 
-        lay.addWidget(_named(QLabel(theme.HINT_CLIP), "hint"))
+        # Подпись под графиком: вид, Δ RMS и напоминание про клиппинг.
+        self.lbl_hint = _named(QLabel(theme.HINT_CLIP), "hint")
+        lay.addWidget(self.lbl_hint)
         return left
 
     # ------------------------------------------------- полосы прокрутки
@@ -289,41 +289,48 @@ class QtCompareWindow(QMainWindow):
         self.lbl_kind_hint = _named(QLabel(describe(GRAPH_TYPES[0])), "hint")
         grid.addWidget(self.lbl_kind_hint, 1, 0, 1, 2)
 
-        grid.addWidget(QLabel("Скорость"), 2, 0)
+        # Вид: три графика сразу или один крупный с полосой разницы.
+        grid.addWidget(QLabel("Вид"), 2, 0)
+        self.cmb_view = QComboBox()
+        self.cmb_view.addItems([chart_grid.label_for(m) for m in chart_grid.MODE_CHOICES])
+        self.cmb_view.currentTextChanged.connect(self._on_view_changed)
+        grid.addWidget(self.cmb_view, 2, 1)
+
+        grid.addWidget(QLabel("Скорость"), 3, 0)
         self.cmb_speed = QComboBox()
         self.cmb_speed.addItems(["60 мс", "100 мс", "200 мс", "350 мс", "500 мс", "1000 мс"])
         self.cmb_speed.setCurrentText(f"{self.opts.stress_interval_ms} мс")
         self.cmb_speed.currentTextChanged.connect(self._on_speed_changed)
-        grid.addWidget(self.cmb_speed, 2, 1)
+        grid.addWidget(self.cmb_speed, 3, 1)
 
-        grid.addWidget(QLabel("Искажение"), 3, 0)
+        grid.addWidget(QLabel("Искажение"), 4, 0)
         self.cmb_distortion = QComboBox()
         self.cmb_distortion.addItems([f"{p}%" for p in DISTORTION_CHOICES])
         self.cmb_distortion.setCurrentText(f"{self.opts.distortion:.0f}%")
         self.cmb_distortion.currentTextChanged.connect(self._on_distortion_changed)
-        grid.addWidget(self.cmb_distortion, 3, 1)
+        grid.addWidget(self.cmb_distortion, 4, 1)
 
         self.chk_follow = QCheckBox("Следить за графиком")
         self.chk_follow.setChecked(True)
         self.chk_follow.toggled.connect(self._on_follow_toggled)
-        grid.addWidget(self.chk_follow, 4, 0, 1, 2)
+        grid.addWidget(self.chk_follow, 5, 0, 1, 2)
 
         self.btn_pause = QPushButton("Пауза")
         self.btn_pause.clicked.connect(self._on_pause_clicked)
-        grid.addWidget(self.btn_pause, 5, 0, 1, 2)
+        grid.addWidget(self.btn_pause, 6, 0, 1, 2)
 
         self.chk = QCheckBox(theme.CHK_STRESS)
         self.chk.setChecked(self._stress_on)
         self.chk.toggled.connect(self._on_stress_toggled)
-        grid.addWidget(self.chk, 6, 0, 1, 2)
+        grid.addWidget(self.chk, 7, 0, 1, 2)
 
         btn_show = _named(QPushButton(theme.BTN_SHOW), "accent")
         btn_show.clicked.connect(self._on_show_clicked)
-        grid.addWidget(btn_show, 7, 0, 1, 2)
+        grid.addWidget(btn_show, 8, 0, 1, 2)
 
         btn_live = QPushButton(theme.BTN_LIVE)
         btn_live.clicked.connect(self._on_live_browser)
-        grid.addWidget(btn_live, 8, 0, 1, 2)
+        grid.addWidget(btn_live, 9, 0, 1, 2)
         grid.setColumnStretch(1, 1)
 
         # --- масштаб -----------------------------------------------------
@@ -489,6 +496,35 @@ class QtCompareWindow(QMainWindow):
         self.ctrl.set_distortion(percent)
         self._log("INFO", f"Искажение сигнала: {percent:.0f}% · история не переписана")
 
+    @pyqtSlot(str)
+    def _on_view_changed(self, text: str) -> None:
+        """Селектор «Вид»: переключение раскладки без перезапуска окна."""
+        mode = chart_grid.mode_for_label(text)
+        self.grid.set_mode(mode)
+        self._log("INFO", f"Вид: {chart_grid.MODE_HINTS[mode]}")
+        self._redraw()
+
+    def _on_view_mode(self, mode: str) -> None:
+        """Клик по графику: синхронизирует селектор и перерисовывает кадр.
+
+        ``set_mode`` идемпотентен, поэтому повторный вызов безопасен и
+        состояние сетки совпадает с подписью в любом случае.
+        """
+        self.grid.set_mode(mode)
+        self.cmb_view.blockSignals(True)
+        self.cmb_view.setCurrentText(chart_grid.label_for(mode))
+        self.cmb_view.blockSignals(False)
+        self._log("INFO", f"Вид: {chart_grid.MODE_HINTS[mode]}")
+        self._redraw()
+
+    def _redraw(self) -> None:
+        """Перерисовать последний кадр в новом виде (данные не трогаются)."""
+        payload = getattr(self, "_last_payload", None)
+        if payload is None and getattr(self, "ctrl", None) is not None:
+            payload = self.ctrl.model.payload()
+        if payload is not None:
+            self._render(payload)
+
     def _on_live_browser(self) -> None:
         """Живой график в браузере: страница открывается один раз."""
         if getattr(self, "_live", None) is None:
@@ -526,15 +562,13 @@ class QtCompareWindow(QMainWindow):
     def _render(self, payload: ViewPayload) -> None:
         try:
             t0 = time.perf_counter()
+            self._last_payload = payload
 
-            self.line.set_data(payload.x, payload.y)
-            self.ax.set_xlim(payload.xlim)
-            self.ax.set_ylim(payload.ylim)
+            # Кадр уходит во все графики текущего вида: пределы, заголовки,
+            # клиппинг и численная проверка — внутри chart_grid.
             self._sync_scrollbars()
-            self.ax.set_title(f"{payload.kind} · {payload.points_visible:,} точек в кадре"
-                              .replace(",", " "))
-            enforce_clipping(self.ax, [self.line])
-            violations = check_bounds(payload.xlim, payload.ylim, payload.x, payload.y)
+            violations = self.grid.render(payload)
+            self.lbl_hint.setText(f"{self.grid.summary()} · {theme.HINT_CLIP}")
 
             self.canvas.draw()
             ms = (time.perf_counter() - t0) * 1000.0

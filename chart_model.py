@@ -43,7 +43,14 @@ Y_PADDING = 0.06
 
 @dataclass(frozen=True)
 class ViewPayload:
-    """Готовый к отрисовке кадр: видимый срез данных + стабильные пределы осей."""
+    """Готовый к отрисовке кадр: видимый срез данных + стабильные пределы осей.
+
+    ``y`` — искажённый сигнал (как и раньше: его получают живой график,
+    plotly/bokeh/altair и методы сравнения). ``y_clean`` — тот же участок без
+    шума: он нужен, чтобы наложить оригинал и искажение друг на друга и
+    показать их разницу. Поле необязательное, чтобы старый код, создающий
+    кадр без него, продолжал работать.
+    """
 
     kind: str
     x: np.ndarray
@@ -54,6 +61,7 @@ class ViewPayload:
     points_visible: int
     zoom_steps: int
     distortion: float = 0.0
+    y_clean: np.ndarray | None = None
 
     @property
     def zoom_label(self) -> str:
@@ -62,6 +70,24 @@ class ViewPayload:
     @property
     def distortion_label(self) -> str:
         return f"искажение {self.distortion:.0f}%"
+
+    def clean(self) -> np.ndarray:
+        """Чистый сигнал; если кадр его не несёт — сам сигнал (нулевой шум)."""
+        if self.y_clean is None or self.y_clean.size != self.y.size:
+            return self.y
+        return self.y_clean
+
+    @property
+    def y_diff(self) -> np.ndarray:
+        """Разница «искажение − оригинал»: то, что добавил шум."""
+        return self.y - self.clean()
+
+    def diff_stats(self) -> tuple[float, float]:
+        """``(RMS, пик)`` разницы — по ним видно, насколько сигнал испорчен."""
+        diff = self.y_diff
+        if diff.size == 0:
+            return 0.0, 0.0
+        return float(np.sqrt(np.mean(diff * diff))), float(np.max(np.abs(diff)))
 
 
 class PlotModel:
@@ -116,6 +142,8 @@ class PlotModel:
         """Срезы-виды на заполненную часть буфера (без копирования)."""
         self._x = self.series.x_view()
         self._y = self.series.y_view()
+        # Чистый ряд для наложения и разницы — тот же участок индексов.
+        self._clean = self.series.clean_view()
 
     @staticmethod
     def _domain_from(values: np.ndarray) -> tuple[float, float]:
@@ -361,13 +389,16 @@ class PlotModel:
         i0, i1 = self._visible_indices(x0, x1)
         xv = self._x[i0:i1]
         yv = self._y[i0:i1]
+        cv = self._clean[i0:i1]
 
         y0, y1 = self.y_window()
 
         # Данные обязаны быть внутри кадра: если окно по Y сдвинули в сторону,
-        # расширяем его до данных, иначе линия «уйдёт» за рамку.
+        # расширяем его до данных, иначе линия «уйдёт» за рамку. Проверяем оба
+        # ряда: наложение рисует и оригинал, и искажение на одних осях.
         if yv.size:
-            lo, hi = float(np.min(yv)), float(np.max(yv))
+            lo = float(min(np.min(yv), np.min(cv)))
+            hi = float(max(np.max(yv), np.max(cv)))
             guard = (self.y_domain[1] - self.y_domain[0]) * 0.005
             if lo < y0:
                 y0 = lo - guard
@@ -384,6 +415,7 @@ class PlotModel:
             points_visible=int(xv.size),
             zoom_steps=self.zoom_steps,
             distortion=self.distortion,
+            y_clean=cv,
         )
 
     def _emit_view(self) -> ViewPayload:

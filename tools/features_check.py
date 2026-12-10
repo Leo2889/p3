@@ -32,11 +32,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import matplotlib                                                # noqa: E402
+
+matplotlib.use("Agg", force=True)          # проверки идут без окон
 import numpy as np                                              # noqa: E402
+from matplotlib.figure import Figure                             # noqa: E402
 
 import chart_data as dm                                          # noqa: E402
+import chart_grid                                                # noqa: E402
 import chart_live                                                # noqa: E402
 import signal_ml                                                 # noqa: E402
+import theme                                                     # noqa: E402
 import ui_dpi                                                    # noqa: E402
 from chart_model import PlotModel                                # noqa: E402
 
@@ -125,6 +131,83 @@ def test_distortion_extends_range() -> str:
     lo5, hi5 = dm.expected_range("Meander", 50)
     assert lo5 < lo0 and hi5 > hi0, "искажение не расширяет диапазон по Y"
     return f"{lo0:.2f}…{hi0:.2f} → {lo5:.2f}…{hi5:.2f}"
+
+
+# ------------------------------------------------ три графика одной программы
+def _grid():
+    """Свежая фигура с сеткой графиков и модель с шумом 30 %."""
+    fig = Figure(figsize=(8.4, 5.2), dpi=100, facecolor=theme.PLOT_BG)
+    grid = chart_grid.ChartGrid(fig)
+    model = PlotModel(n_points=512, seed=5, distortion=30.0)
+    model.generate("Meander")
+    model.advance(0.5)
+    return fig, grid, model
+
+
+def test_grid_modes() -> str:
+    """3 графика в одном окне, 1 крупный — по клику/селектору."""
+    fig, grid, model = _grid()
+    assert len(fig.axes) == 5, f"осей {len(fig.axes)}, ожидали 5"
+
+    payload = model.payload()
+    assert grid.mode == chart_grid.MODE_THREE
+    assert [ax.get_visible() for ax in fig.axes] == [True, True, True, False, False], (
+        "в режиме «3 графика» видны не те оси"
+    )
+    assert grid.render(payload) == 0, "точки вышли за рамку в режиме «3 графика»"
+
+    grid.set_mode(chart_grid.MODE_ONE)
+    assert [ax.get_visible() for ax in fig.axes] == [False, False, False, True, True], (
+        "в режиме «1 график» видны не те оси"
+    )
+    assert grid.render(payload) == 0, "точки вышли за рамку в режиме «1 график»"
+
+    grid.set_mode(chart_grid.MODE_THREE)
+    assert [ax.get_visible() for ax in fig.axes] == [True, True, True, False, False]
+    assert chart_grid.mode_for_label("1 график") == chart_grid.MODE_ONE, (
+        "подпись селектора не превращается обратно в режим"
+    )
+    return "5 осей: 3 в сетке, 2 в сравнении, переключение без новых объектов"
+
+
+def test_grid_reuses_artists() -> str:
+    """Переключение вида не создаёт новых линий и осей — памяти не растёт."""
+    fig, grid, model = _grid()
+    payload = model.payload()
+    grid.render(payload)
+    axes_before, lines_before = len(fig.axes), sum(len(ax.get_lines()) for ax in fig.axes)
+    for _ in range(20):
+        grid.toggle_mode()
+        grid.render(payload)
+    axes_after, lines_after = len(fig.axes), sum(len(ax.get_lines()) for ax in fig.axes)
+    assert (axes_before, lines_before) == (axes_after, lines_after), (
+        f"объекты размножаются: оси {axes_before}→{axes_after}, "
+        f"линии {lines_before}→{lines_after}"
+    )
+    return f"{axes_after} осей, {lines_after} линий — те же после 20 переключений"
+
+
+def test_grid_diff_is_noise() -> str:
+    """Разница «искажение − оригинал» — это ровно добавленный шум."""
+    fig, grid, model = _grid()
+    payload = model.payload()
+    diff = payload.y_diff
+    assert payload.y_clean is not None and payload.y_clean.size == payload.y.size, (
+        "кадр не несёт чистый ряд"
+    )
+    rms, peak = payload.diff_stats()
+    assert abs(rms - 0.30) < 0.05, f"RMS разницы {rms:.3f} вместо 0.30 при шуме 30 %"
+    assert abs(float(np.mean(diff))) < 0.05, "шум с ненулевым средним — это сдвиг, а не шум"
+    assert peak > rms, "пик разницы меньше RMS — статистика считается неверно"
+
+    # зум не должен ломать соответствие рядов
+    model.zoom_in()
+    model.zoom_in()
+    zoomed = model.payload()
+    assert zoomed.y_clean.size == zoomed.y.size == zoomed.x.size
+    assert np.allclose(zoomed.y - zoomed.y_clean, zoomed.y_diff)
+    assert grid.render(zoomed) == 0, "в зуме точки вышли за рамку"
+    return f"RMS {rms:.3f} при 30 %, пик {peak:.3f}, зум 4× сходится"
 
 
 # ------------------------------------------------------------ живой график
@@ -233,6 +316,9 @@ def main() -> int:
     check("искажение = проценты", test_distortion_matches_percent)
     check("история не переписана", test_distortion_keeps_history)
     check("искажение расширяет Y", test_distortion_extends_range)
+    check("три графика: режимы", test_grid_modes)
+    check("три графика: без новых объектов", test_grid_reuses_artists)
+    check("разница = добавленный шум", test_grid_diff_is_noise)
     check("живой график в браузере", test_live_server)
     check("реестр методов", test_metric_registry)
     check("методы различают сигналы", test_metrics_discriminate)

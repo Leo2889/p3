@@ -45,9 +45,8 @@ from chart_model import ViewPayload                              # noqa: E402
 from session_controller import SessionController, SessionOptions       # noqa: E402
 import chart_live                                                # noqa: E402
 import ui_dpi                                                    # noqa: E402
-from chart_render import (
-    check_bounds, configure_matplotlib, enforce_clipping, style_axes,
-)  # noqa: E402
+from chart_render import configure_matplotlib                   # noqa: E402
+import chart_grid                                                # noqa: E402
 
 LOG_MAX_CHARS = 60_000   # жёсткий предел журнала диагностики
 
@@ -116,15 +115,14 @@ class WxCompareFrame(wx.Frame):
         plot_sizer = wx.BoxSizer(wx.VERTICAL)
 
         self.fig = Figure(figsize=(8.4, 5.2), dpi=100, facecolor=theme.PLOT_BG)
-        self.ax = self.fig.add_axes(theme.AXES_RECT)
-        style_axes(self.ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED,
-                   title=GRAPH_TYPES[0])
-        (self.line,) = self.ax.plot([], [], color=theme.LINE, linewidth=1.1,
-                                    antialiased=True, clip_on=True, zorder=3)
-        enforce_clipping(self.ax, [self.line])
+        # Три графика и режим «один график + разница» — общий модуль chart_grid:
+        # раскладка и цвета те же, что в Tk- и Qt-вариантах.
+        self.grid = chart_grid.ChartGrid(self.fig)
 
         self.canvas = FigureCanvasWxAgg(self.plot_panel, -1, self.fig)
         self.canvas.SetMinSize((420, 260))
+        # Клик по графику открывает сравнение, повторный — возвращает сетку.
+        self.grid.connect(self.canvas, self._on_view_mode)
 
         # Полосы прокрутки: справа и снизу от графика, внутри той же рамки.
         row = wx.BoxSizer(wx.HORIZONTAL)
@@ -142,10 +140,11 @@ class WxCompareFrame(wx.Frame):
         self.plot_panel.SetSizer(plot_sizer)
         lay.Add(self.plot_panel, 1, wx.EXPAND)
 
-        hint = wx.StaticText(left, label=theme.HINT_CLIP)
-        hint.SetForegroundColour(theme.MUTED)
-        hint.SetFont(_font(8))
-        lay.Add(hint, 0, wx.TOP, 6)
+        # Подпись под графиком: вид, Δ RMS и напоминание про клиппинг.
+        self.lbl_hint = wx.StaticText(left, label=theme.HINT_CLIP)
+        self.lbl_hint.SetForegroundColour(theme.MUTED)
+        self.lbl_hint.SetFont(_font(8))
+        lay.Add(self.lbl_hint, 0, wx.TOP, 6)
 
         left.SetSizer(lay)
         return left
@@ -212,12 +211,24 @@ class WxCompareFrame(wx.Frame):
         dist_row.Add(self.cmb_distortion, 1, wx.EXPAND)
         grid.Add(dist_row, (2, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
 
+        # Вид: три графика сразу или один крупный с полосой разницы.
+        view_row = wx.BoxSizer(wx.HORIZONTAL)
+        view_row.Add(wx.StaticText(card, label="Вид"), 0,
+                     wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.cmb_view = wx.ComboBox(
+            card, choices=[chart_grid.label_for(m) for m in chart_grid.MODE_CHOICES],
+            style=wx.CB_READONLY)
+        self.cmb_view.SetSelection(0)
+        self.cmb_view.Bind(wx.EVT_COMBOBOX, self._on_view_changed)
+        view_row.Add(self.cmb_view, 1, wx.EXPAND)
+        grid.Add(view_row, (3, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
         self.btn_show = self._button(card, theme.BTN_SHOW, accent=True)
-        grid.Add(self.btn_show, (3, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+        grid.Add(self.btn_show, (4, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
 
         self.btn_live = self._button(card, theme.BTN_LIVE)
         self.btn_live.Bind(wx.EVT_BUTTON, self._on_live_browser)
-        grid.Add(self.btn_live, (4, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
+        grid.Add(self.btn_live, (5, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
         lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
         block, grid, card = self._card(side, theme.SEC_ZOOM)
@@ -443,6 +454,32 @@ class WxCompareFrame(wx.Frame):
             self._timer_stress.Stop()
             self._log("INFO", "Стресс-тест выключен")
 
+    def _on_view_changed(self, _evt=None) -> None:
+        """Селектор «Вид»: переключение раскладки без перезапуска окна."""
+        mode = chart_grid.mode_for_label(self.cmb_view.GetValue())
+        self.grid.set_mode(mode)
+        self._log("INFO", f"Вид: {chart_grid.MODE_HINTS[mode]}")
+        self._redraw()
+
+    def _on_view_mode(self, mode: str) -> None:
+        """Клик по графику: синхронизирует селектор и перерисовывает кадр.
+
+        ``set_mode`` идемпотентен, поэтому повторный вызов безопасен и
+        состояние сетки совпадает с подписью в любом случае.
+        """
+        self.grid.set_mode(mode)
+        self.cmb_view.SetSelection(chart_grid.MODE_CHOICES.index(mode))
+        self._log("INFO", f"Вид: {chart_grid.MODE_HINTS[mode]}")
+        self._redraw()
+
+    def _redraw(self) -> None:
+        """Перерисовать последний кадр в новом виде (данные не трогаются)."""
+        payload = getattr(self, "_last_payload", None)
+        if payload is None and getattr(self, "ctrl", None) is not None:
+            payload = self.ctrl.model.payload()
+        if payload is not None:
+            self._render(payload)
+
     def _on_report(self, _evt) -> None:
         self.ctrl.build_report()
         self._on_report_ready(self.ctrl.report_text, self.ctrl.paths.get("report", ""))
@@ -461,15 +498,13 @@ class WxCompareFrame(wx.Frame):
     def _render(self, payload: ViewPayload) -> None:
         try:
             t0 = time.perf_counter()
+            self._last_payload = payload
 
-            self.line.set_data(payload.x, payload.y)
-            self.ax.set_xlim(payload.xlim)
-            self.ax.set_ylim(payload.ylim)
+            # Кадр уходит во все графики текущего вида: пределы, заголовки,
+            # клиппинг и численная проверка — внутри chart_grid.
             self._sync_scrollbars()
-            self.ax.set_title(f"{payload.kind} · {payload.points_visible:,} точек в кадре"
-                              .replace(",", " "))
-            enforce_clipping(self.ax, [self.line])
-            violations = check_bounds(payload.xlim, payload.ylim, payload.x, payload.y)
+            violations = self.grid.render(payload)
+            self.lbl_hint.SetLabel(f"{self.grid.summary()} · {theme.HINT_CLIP}")
 
             self.canvas.draw()
             ms = (time.perf_counter() - t0) * 1000.0

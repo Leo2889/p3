@@ -162,6 +162,31 @@ def shot_wx() -> None:
     win.Destroy()
 
 
+# ─────────────────────────────────────────── режим «один график + разница»
+def shot_one() -> None:
+    """Второй режим того же окна: один график, оба сигнала и полоса разницы."""
+    import logging_setup
+
+    logging_setup.setup(ROOT / "logs", level="ERROR", file=False)
+    import chart_grid
+    import ui_tk
+
+    win = ui_tk.TkCompareApp(ui_tk.make_options(_args()))
+    win.geometry("1280x800")
+    win.update()
+    _pump(win.update, WARMUP)
+    win.ctrl.zoom_in()
+    win.ctrl.zoom_in()
+    win._scroll("x", "moveto", 0.25)
+    win.var_view.set(chart_grid.label_for(chart_grid.MODE_ONE))
+    win._on_view_changed()
+    win.update()
+    hwnd = int(win.wm_frame(), 16)
+    snap(hwnd, "07-one-chart")
+    win.ctrl.finish()
+    win.destroy()
+
+
 # ───────────────────────────────────────────────────────────── осциллограф
 def shot_scope() -> None:
     import logging_setup
@@ -185,7 +210,9 @@ def _args() -> argparse.Namespace:
     return argparse.Namespace(
         points=4096, interval=1000, stress_interval=200, stress=True,
         duration=0.0, log_dir=str(ROOT / "logs"), seed=11, growth=True,
-        growth_step=0.07, distortion=0.0, log_level="ERROR",
+        # Искажение не ноль: иначе все три графика совпадают и на снимке
+        # не видно, что нового появилось в интерфейсе.
+        growth_step=0.07, distortion=25.0, log_level="ERROR",
     )
 
 
@@ -284,6 +311,7 @@ SHOTS = {
     "tk": ("Tkinter", shot_tk),
     "qt": ("PyQt6", shot_qt),
     "wx": ("wxPython", shot_wx),
+    "one": ("Один график: оригинал, искажение и разница", shot_one),
     "scope": ("Осциллограф", shot_scope),
     "plotly": ("Интерактивный plotly", shot_plotly),
     "live": ("Живой график в браузере", shot_live),
