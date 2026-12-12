@@ -219,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reload-target", default="chart_plotly",
                    choices=[f"chart_{lib}" for lib in chart_interactive.libraries()],
                    help="какой модуль перезагружать")
+    p.add_argument("--tts", action="store_true",
+                   help="раздел «голосовой банк»: фразы / слова / дифоны в КБ")
     p.add_argument("--scope", "--dashboard", dest="scope", action="store_true",
                    help="окно-осциллограф: три графика, линия дописывается, вид не сбрасывается")
     p.add_argument("--ml-compare", action="store_true",
@@ -240,6 +242,10 @@ def main(argv: list[str] | None = None) -> int:
         return compare_mode()
     if args.ml_compare:
         return ml_mode(args.ml_ref, args.points, args.ml_methods)
+    if args.tts:
+        from ui_tts import main as tts_main
+        return tts_main()
+
     if args.scope:
         from ui_scope import main as scope_main
         return scope_main()

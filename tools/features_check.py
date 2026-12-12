@@ -147,27 +147,30 @@ def _grid():
 def test_grid_modes() -> str:
     """3 графика в одном окне, 1 крупный — по клику/селектору."""
     fig, grid, model = _grid()
-    assert len(fig.axes) == 5, f"осей {len(fig.axes)}, ожидали 5"
+    # 5 осей с графиками + 5 полос прокрутки: полосы проверяются отдельно.
+    graphs = [ax for ax in fig.axes if ax not in grid._strip_by_ax]
+    assert len(graphs) == 5, f"осей с графиками {len(graphs)}, ожидали 5"
+    assert len(fig.axes) == 10, f"всего осей {len(fig.axes)}, ожидали 10 (5 графиков + 5 полос)"
 
     payload = model.payload()
     assert grid.mode == chart_grid.MODE_THREE
-    assert [ax.get_visible() for ax in fig.axes] == [True, True, True, False, False], (
+    assert [ax.get_visible() for ax in graphs] == [True, True, True, False, False], (
         "в режиме «3 графика» видны не те оси"
     )
     assert grid.render(payload) == 0, "точки вышли за рамку в режиме «3 графика»"
 
     grid.set_mode(chart_grid.MODE_ONE)
-    assert [ax.get_visible() for ax in fig.axes] == [False, False, False, True, True], (
+    assert [ax.get_visible() for ax in graphs] == [False, False, False, True, True], (
         "в режиме «1 график» видны не те оси"
     )
     assert grid.render(payload) == 0, "точки вышли за рамку в режиме «1 график»"
 
     grid.set_mode(chart_grid.MODE_THREE)
-    assert [ax.get_visible() for ax in fig.axes] == [True, True, True, False, False]
+    assert [ax.get_visible() for ax in graphs] == [True, True, True, False, False]
     assert chart_grid.mode_for_label("1 график") == chart_grid.MODE_ONE, (
         "подпись селектора не превращается обратно в режим"
     )
-    return "5 осей: 3 в сетке, 2 в сравнении, переключение без новых объектов"
+    return "5 графиков: 3 в сетке, 2 в сравнении, плюс 5 полос — без новых объектов"
 
 
 def test_grid_reuses_artists() -> str:
@@ -208,6 +211,46 @@ def test_grid_diff_is_noise() -> str:
     assert np.allclose(zoomed.y - zoomed.y_clean, zoomed.y_diff)
     assert grid.render(zoomed) == 0, "в зуме точки вышли за рамку"
     return f"RMS {rms:.3f} при 30 %, пик {peak:.3f}, зум 4× сходится"
+
+
+def _near(value: float) -> float:
+    """Сравнение с точностью до четвёртого знака — без pytest."""
+    return round(float(value), 4)
+
+
+def test_grid_strips() -> str:
+    """Полоса прокрутки под каждым графиком: есть у всех и двигается дробно."""
+    fig, grid, model = _grid()
+    got: list[float] = []
+    grid.connect(fig.canvas, None, got.append)
+    grid.sync_x(0.25, 0.60)
+
+    strip = grid._strips[grid.ax_dist]
+    assert strip.handle.get_x() == _near(0.25), "ручка не встала по окну"
+    assert strip.handle.get_width() == _near(0.35), "ширина ручки не та"
+
+    class _Event:
+        inaxes = strip.ax
+        xdata = 0.30
+        ydata = 0.5
+
+    grid._on_press(_Event())
+    grid._on_motion(_Event())
+    assert got and _near(got[-1]) == _near(0.25), f"прокрутка не сработала: {got}"
+
+    # Соседняя точка — соседнее значение: шагов «по 10 %» быть не должно.
+    _Event.xdata = 0.31
+    grid._on_motion(_Event())
+    grid._on_release(None)
+    step = round(got[-1] - got[-2], 5)
+    assert 0.0 < abs(step) < 0.02, f"шаг прокрутки {step} — слишком крупный"
+
+    # Полосы скрываются вместе со своими графиками.
+    grid.set_mode(chart_grid.MODE_ONE)
+    assert [s.ax.get_visible() for s in grid._strips.values()] == [False, False, False, True, True], (
+        "видимость полос не совпадает с видимостью графиков"
+    )
+    return f"{len(grid._strips)} полос, шаг {step:.3f} — плавно"
 
 
 # ------------------------------------------------------------ живой график
@@ -319,6 +362,7 @@ def main() -> int:
     check("три графика: режимы", test_grid_modes)
     check("три графика: без новых объектов", test_grid_reuses_artists)
     check("разница = добавленный шум", test_grid_diff_is_noise)
+    check("полосы прокрутки под графиками", test_grid_strips)
     check("живой график в браузере", test_live_server)
     check("реестр методов", test_metric_registry)
     check("методы различают сигналы", test_metrics_discriminate)

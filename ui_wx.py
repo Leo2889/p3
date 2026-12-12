@@ -122,7 +122,7 @@ class WxCompareFrame(wx.Frame):
         self.canvas = FigureCanvasWxAgg(self.plot_panel, -1, self.fig)
         self.canvas.SetMinSize((420, 260))
         # Клик по графику открывает сравнение, повторный — возвращает сетку.
-        self.grid.connect(self.canvas, self._on_view_mode)
+        self.grid.connect(self.canvas, self._on_view_mode, self._on_grid_scroll)
 
         # Полосы прокрутки: справа и снизу от графика, внутри той же рамки.
         row = wx.BoxSizer(wx.HORIZONTAL)
@@ -150,6 +150,19 @@ class WxCompareFrame(wx.Frame):
         return left
 
     # ------------------------------------------------- полосы прокрутки
+    def _on_grid_scroll(self, lo: float) -> None:
+        """Полоса под графиком: дробное lo, кадр без полной пересборки."""
+        ctrl = getattr(self, "ctrl", None)
+        if ctrl is None or getattr(self, "_syncing", False):
+            return
+        payload = ctrl.model.set_view_frac("x", lo)
+        self.grid.render(payload)
+        self.grid.sync_x(*ctrl.model.view_frac("x"))
+        self._last_payload = payload
+        if hasattr(self, "chk_follow"):
+            self.chk_follow.SetValue(ctrl.model.follow)
+        self.canvas.draw_idle()
+
     def _scroll_to(self, axis: str, frac: float) -> None:
         """Прокрутка двигает окно просмотра, данные не трогаются."""
         ctrl = getattr(self, "ctrl", None)
@@ -167,6 +180,7 @@ class WxCompareFrame(wx.Frame):
             self.hbar.SetScrollbar(int(lo * 1000), max(10, int((hi - lo) * 1000)), 1000, 100)
             lo, hi = ctrl.model.view_frac("y")
             self.vbar.SetScrollbar(int(lo * 1000), max(10, int((hi - lo) * 1000)), 1000, 100)
+            self.grid.sync_x(*ctrl.model.view_frac("x"))
             if hasattr(self, "chk_follow"):
                 self.chk_follow.SetValue(ctrl.model.follow)
         finally:

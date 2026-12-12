@@ -222,7 +222,7 @@ class QtCompareWindow(QMainWindow):
 
         self.canvas = ZoomCanvas(self.fig, self._wheel_zoom)
         # Клик по графику открывает сравнение, повторный — возвращает сетку.
-        self.grid.connect(self.canvas, self._on_view_mode)
+        self.grid.connect(self.canvas, self._on_view_mode, self._on_grid_scroll)
         # Сетка вместо вертикального слоя: canvas + две полосы прокрутки.
         grid = QGridLayout(frame)
         grid.setContentsMargins(2, 2, 2, 2)
@@ -248,6 +248,19 @@ class QtCompareWindow(QMainWindow):
         return left
 
     # ------------------------------------------------- полосы прокрутки
+    def _on_grid_scroll(self, lo: float) -> None:
+        """Полоса под графиком: дробное lo, кадр без полной пересборки."""
+        ctrl = getattr(self, "ctrl", None)
+        if ctrl is None or getattr(self, "_syncing", False):
+            return
+        payload = ctrl.model.set_view_frac("x", lo)
+        self.grid.render(payload)
+        self.grid.sync_x(*ctrl.model.view_frac("x"))
+        self._last_payload = payload
+        if hasattr(self, "chk_follow"):
+            self.chk_follow.setChecked(ctrl.model.follow)
+        self.canvas.draw_idle()
+
     def _scroll_to(self, axis: str, frac: float) -> None:
         """Прокрутка двигает окно просмотра, данные не трогаются."""
         ctrl = getattr(self, "ctrl", None)
@@ -267,6 +280,7 @@ class QtCompareWindow(QMainWindow):
             lo, hi = ctrl.model.view_frac("y")
             self.vbar.setPageStep(max(1, int((hi - lo) * 1000)))
             self.vbar.setValue(int(lo * 1000))
+            self.grid.sync_x(*ctrl.model.view_frac("x"))
             if hasattr(self, "chk_follow"):
                 self.chk_follow.setChecked(ctrl.model.follow)
         finally:

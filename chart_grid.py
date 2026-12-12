@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import numpy as np
+from matplotlib.patches import Rectangle
 
 import theme
 from chart_render import check_bounds, enforce_clipping, style_axes
@@ -60,12 +61,22 @@ MODE_HINTS: dict[str, str] = {
 }
 
 #: Прямоугольники осей (left, bottom, width, height) в долях фигуры.
-#: Подобраны так, чтобы подписи делений и заголовки не наезжали друг на друга.
-RECT_DIST: tuple[float, float, float, float] = (0.070, 0.545, 0.916, 0.375)
-RECT_ORIG: tuple[float, float, float, float] = (0.070, 0.080, 0.440, 0.355)
-RECT_OVER: tuple[float, float, float, float] = (0.545, 0.080, 0.441, 0.355)
-RECT_MAIN: tuple[float, float, float, float] = (0.070, 0.330, 0.916, 0.590)
-RECT_DIFF: tuple[float, float, float, float] = (0.070, 0.075, 0.916, 0.140)
+#: Подобраны так, чтобы подписи делений и заголовки не наезжали друг на друга,
+#: а под каждым графиком оставалась полоса прокрутки (``*_S``).
+RECT_DIST: tuple[float, float, float, float] = (0.070, 0.585, 0.916, 0.335)
+RECT_DIST_S: tuple[float, float, float, float] = (0.070, 0.540, 0.916, 0.022)
+RECT_ORIG: tuple[float, float, float, float] = (0.070, 0.135, 0.440, 0.315)
+RECT_ORIG_S: tuple[float, float, float, float] = (0.070, 0.090, 0.440, 0.022)
+RECT_OVER: tuple[float, float, float, float] = (0.545, 0.135, 0.441, 0.315)
+RECT_OVER_S: tuple[float, float, float, float] = (0.545, 0.090, 0.441, 0.022)
+RECT_MAIN: tuple[float, float, float, float] = (0.070, 0.400, 0.916, 0.520)
+RECT_MAIN_S: tuple[float, float, float, float] = (0.070, 0.355, 0.916, 0.022)
+RECT_DIFF: tuple[float, float, float, float] = (0.070, 0.175, 0.916, 0.145)
+RECT_DIFF_S: tuple[float, float, float, float] = (0.070, 0.130, 0.916, 0.022)
+
+#: Минимальная ширина ручки прокрутки в долях окна — иначе на сильном зуме
+#: её невозможно ухватить мышью.
+MIN_HANDLE = 0.02
 
 #: Толщина линий: на маленьких осях она меньше, иначе шум сливается в пятно.
 LW_BIG = 1.0
@@ -102,6 +113,32 @@ def _diff_limits(diff: np.ndarray, fallback: float) -> tuple[float, float]:
     if peak < 1e-9:
         peak = max(abs(fallback) * 0.02, 1e-3)
     return -peak * 1.25, peak * 1.25
+
+
+class _Strip:
+    """Горизонтальная полоса прокрутки, нарисованная внутри самой фигуры.
+
+    Почему не родной виджет тулкита: полоса нужна под КАЖДЫМ графиком, а окна
+    на Tk/Qt/wx считают раскладку по-своему. Ось matplotlib даёт один и тот же
+    вид и одно и то же поведение во всех трёх окнах, а дробное ``lo`` — плавное
+    перетаскивание без шагов «по 10 %», как у системного скроллбара.
+    """
+
+    def __init__(self, ax) -> None:
+        self.ax = ax
+        self.handle = Rectangle(
+            (0.0, 0.0), 1.0, 1.0, facecolor=theme.DIST, alpha=0.45,
+            edgecolor=theme.BORDER, linewidth=0.6,
+            transform=ax.transAxes, clip_on=True, zorder=3,
+        )
+        ax.add_patch(self.handle)
+
+    def set_window(self, lo: float, hi: float) -> None:
+        """Ручка показывает, какая часть истории сейчас в кадре."""
+        span = min(max(hi - lo, MIN_HANDLE), 1.0)
+        left = min(max(lo, 0.0), 1.0 - span)
+        self.handle.set_x(left)
+        self.handle.set_width(span)
 
 
 class ChartGrid:
@@ -143,6 +180,20 @@ class ChartGrid:
         # Нулевая линия: сразу видно, куда смещён шум, если появился сдвиг.
         self.ax_diff.axhline(0.0, color=theme.BORDER, linewidth=0.8, zorder=2)
 
+        # ---------------- полосы прокрутки: своя под каждым графиком ----
+        self._strips = {
+            self.ax_dist: _Strip(self._strip(RECT_DIST_S)),
+            self.ax_orig: _Strip(self._strip(RECT_ORIG_S)),
+            self.ax_over: _Strip(self._strip(RECT_OVER_S)),
+            self.ax_main: _Strip(self._strip(RECT_MAIN_S)),
+            self.ax_diff: _Strip(self._strip(RECT_DIFF_S)),
+        }
+        self._strip_by_ax = {s.ax: s for s in self._strips.values()}
+        self._drag: _Strip | None = None
+        self._grab = 0.0
+        self._xfrac: tuple[float, float] = (0.0, 1.0)
+        self._on_scroll = None
+
         self.set_mode(MODE_THREE)
 
     # ------------------------------------------------------------ построение
@@ -152,6 +203,22 @@ class ChartGrid:
         style_axes(ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED, title=title)
         ax.tick_params(labelsize=7)
         ax.title.set_fontsize(8)
+        return ax
+
+    def _strip(self, rect):
+        """Ось-полоса: пустая рамка толщиной с волосок, без делений."""
+        ax = self.fig.add_axes(rect)
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        # axis_off убирает деления и рамку: на кадр остаются два прямоугольника
+        # (жёлоб и ручка) вместо полного набора художников оси. На трёх графиках
+        # это заметно: лишние 45 мс кадра на Tk никому не нужны.
+        ax.set_axis_off()
+        ax.add_patch(Rectangle(
+            (0.0, 0.0), 1.0, 1.0, transform=ax.transAxes,
+            facecolor=theme.PLOT_BG, edgecolor=theme.BORDER, linewidth=0.6,
+            zorder=1, clip_on=True,
+        ))
         return ax
 
     def _line(self, ax, color: str, width: float, label: str, zorder: int = 3):
@@ -178,27 +245,73 @@ class ChartGrid:
             ax.set_visible(three)
         for ax in (self.ax_main, self.ax_diff):
             ax.set_visible(not three)
+        # Полоса прокрутки видна ровно тогда, когда виден её график.
+        for graph, strip in self._strips.items():
+            strip.ax.set_visible(graph.get_visible())
         return self.mode
 
     def toggle_mode(self) -> str:
         return self.set_mode(MODE_ONE if self.mode == MODE_THREE else MODE_THREE)
 
     # ---------------------------------------------------------------- клики
-    def connect(self, canvas, on_mode=None) -> None:
-        """Клик по графику — вход в сравнение (и обратно).
+    def connect(self, canvas, on_mode=None, on_scroll=None) -> None:
+        """Клик по графику — вход в сравнение (и обратно); полосы — прокрутка.
 
         ``canvas`` — любой бэкенд matplotlib: у Tk/Qt/wx это одна и та же
         ``FigureCanvasBase.mpl_connect``.
         """
         self._on_mode = on_mode
+        self._on_scroll = on_scroll
         canvas.mpl_connect("button_press_event", self._on_press)
+        canvas.mpl_connect("motion_notify_event", self._on_motion)
+        canvas.mpl_connect("button_release_event", self._on_release)
+
+    def sync_x(self, lo: float, hi: float) -> None:
+        """Окна сообщают, где сейчас окно просмотра — ручки встают на место."""
+        self._xfrac = (float(lo), float(hi))
+        for strip in self._strips.values():
+            strip.set_window(lo, hi)
 
     def _on_press(self, event) -> None:
+        strip = self._strip_by_ax.get(event.inaxes)
+        if strip is not None:
+            self._begin_drag(strip, event)
+            return
         if event.inaxes is None:
             return
         mode = self.toggle_mode()
         if self._on_mode is not None:
             self._on_mode(mode)
+
+    # ------------------------------------------------------- перетаскивание
+    def _begin_drag(self, strip: _Strip, event) -> None:
+        """Взялись за ручку — тянем; ткнули мимо — ручка прыгает под курсор."""
+        self._drag = strip
+        lo, hi = self._xfrac
+        span = min(max(hi - lo, MIN_HANDLE), 1.0)
+        x = 0.5 if event.xdata is None else float(event.xdata)
+        if lo <= x <= hi:
+            self._grab = x - lo
+        else:
+            self._grab = span / 2.0
+            self._move_to(x - self._grab)
+
+    def _on_motion(self, event) -> None:
+        if self._drag is None or event.xdata is None:
+            return
+        self._move_to(float(event.xdata) - self._grab)
+
+    def _on_release(self, _event) -> None:
+        self._drag = None
+
+    def _move_to(self, lo: float) -> None:
+        if self._on_scroll is None:
+            return
+        cur_lo, cur_hi = self._xfrac
+        span = min(max(cur_hi - cur_lo, MIN_HANDLE), 1.0)
+        lo = min(max(lo, 0.0), 1.0 - span)
+        # Дробное значение без округления до шагов — прокрутка плавная.
+        self._on_scroll(round(lo, 5))
 
     # ------------------------------------------------------------ отрисовка
     def render(self, payload) -> int:

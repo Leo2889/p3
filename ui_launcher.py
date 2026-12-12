@@ -166,6 +166,8 @@ class Launcher(tk.Tk):
                    command=self.reload_chart_module).pack(side="left", padx=6)
         ttk.Button(tools, text="Осциллограф (3 графика)",
                    command=self.open_dashboard).pack(side="left", padx=6)
+        ttk.Button(tools, text="Голосовой банк (TTS)",
+                   command=self.open_tts).pack(side="left")
         ttk.Label(tools, textvariable=self.var_interactive, style="Sub.TLabel").pack(
             side="left", padx=(10, 0))
         ttk.Label(tools, textvariable=self.var_reload, style="Sub.TLabel").pack(
@@ -286,6 +288,14 @@ class Launcher(tk.Tk):
             LOG.info("Дашборд: окно с тремя графиками запущено")
         except Exception as exc:  # noqa: BLE001
             LOG.error("Дашборд не запустился: {}", exc)
+
+    def open_tts(self) -> None:
+        """Раздел «голосовой банк»: фразы / слова / дифоны в КБ (ui_tts)."""
+        try:
+            subprocess.Popen([sys.executable, "-m", "ui_tts"], cwd=str(ROOT))
+            LOG.info("Голосовой банк: окно расчёта Flash запущено")
+        except Exception as exc:  # noqa: BLE001
+            LOG.error("Голосовой банк не запустился: {}", exc)
 
     def show_interactive(self) -> None:
         """Строит интерактивный график и открывает его в браузере."""

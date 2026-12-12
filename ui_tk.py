@@ -263,9 +263,27 @@ class TkCompareApp(tk.Tk):
         self.canvas_widget.bind("<Button-4>", lambda _e: self.signals.zoom_in.emit())
         self.canvas_widget.bind("<Button-5>", lambda _e: self.signals.zoom_out.emit())
         # Клик по графику — «показать один график», клик ещё раз — назад.
-        self.grid.connect(self.canvas, self._on_view_mode)
+        self.grid.connect(self.canvas, self._on_view_mode, self._on_grid_scroll)
 
     # ------------------------------------------------- полосы прокрутки
+    def _on_grid_scroll(self, lo: float) -> None:
+        """Полоса под графиком: плавно, без полной пересборки кадра.
+
+        Системный скроллбар шлёт «moveto» целыми шагами, а полоса в фигуре
+        даёт дробное ``lo`` на каждый пиксель движения мыши — поэтому окно
+        просмотра едет непрерывно. Кадр здесь дешёвый: ``set_data`` и лимиты,
+        без телеметрии и без синхронного ``draw``.
+        """
+        if getattr(self, "ctrl", None) is None:
+            return
+        payload = self.ctrl.model.set_view_frac("x", lo)
+        self.grid.render(payload)
+        self.grid.sync_x(*self.ctrl.model.view_frac("x"))
+        self._last_payload = payload
+        if hasattr(self, "var_follow"):
+            self.var_follow.set(self.ctrl.model.follow)
+        self.canvas.draw_idle()
+
     def _on_hscroll(self, *args) -> None:
         self._scroll("x", *args)
 
@@ -296,6 +314,7 @@ class TkCompareApp(tk.Tk):
             return
         self.hbar.set(*self.ctrl.model.view_frac("x"))
         self.vbar.set(*self.ctrl.model.view_frac("y"))
+        self.grid.sync_x(*self.ctrl.model.view_frac("x"))
 
     # ------------------------------------------------------- правая колонка
     def _build_side_panel(self) -> None:
