@@ -43,8 +43,6 @@
 | `ui_tk` | окно №1: Tkinter + `FigureCanvasTkAgg`, рамка через `place` | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
 | `ui_qt` | окно №2: PyQt6 + `FigureCanvasQTAgg`, нативные сигналы | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
 | `ui_wx` | окно №3: wxPython + `FigureCanvasWxAgg`, sizer-раскладка | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
-| `tts_budget` | бюджет Flash для голосового банка: единицы × длительность × битрейт, таблица вариантов, рекомендация | только stdlib |
-| `ui_tts` | окно раздела «голосовой банк»: поля «Фраз»/«Длительность», выбор кодека, таблица и вывод | `tts_budget`, `theme`, `ui_dpi`, `logging_setup` |
 | `ui_scope` | осциллограф: три панели, общий селектор искажения, свой зум и прокрутка на каждой | `chart_model`, `ui_dpi`, `theme` |
 | `ui_dashboard` | совместимый вход `--dashboard` в то же окно, что и `--scope`: реэкспорт `ui_scope`, без второй реализации | `ui_scope` |
 | `ui_launcher` | лаунчер: три окна, интерактивный график, живой график, кнопка горячей перезагрузки | `app_registry`, `chart_interactive`, `chart_live`, `module_reloader`, `logging_setup`, `ui_dpi` |
