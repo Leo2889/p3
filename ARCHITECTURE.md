@@ -43,6 +43,8 @@
 | `ui_tk` | окно №1: Tkinter + `FigureCanvasTkAgg`, рамка через `place` | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
 | `ui_qt` | окно №2: PyQt6 + `FigureCanvasQTAgg`, нативные сигналы | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
 | `ui_wx` | окно №3: wxPython + `FigureCanvasWxAgg`, sizer-раскладка | `session_controller`, `chart_render`, `chart_grid`, `ui_dpi`, `chart_live` |
+| `chart_bank` | столбики бюджета голосового банка: 4 варианта × 3 кодека, линия 1 МБ, лог. шкала | numpy, matplotlib, `theme`, `chart_render` |
+| `ui_bank` | окно с графиком бюджета: canvas в рамке, галочка «логарифмическая шкала», подпись-вывод | `chart_bank`, `theme`, `ui_dpi` |
 | `ui_scope` | осциллограф: три панели, общий селектор искажения, свой зум и прокрутка на каждой | `chart_model`, `ui_dpi`, `theme` |
 | `ui_dashboard` | совместимый вход `--dashboard` в то же окно, что и `--scope`: реэкспорт `ui_scope`, без второй реализации | `ui_scope` |
 | `ui_launcher` | лаунчер: три окна, интерактивный график, живой график, кнопка горячей перезагрузки | `app_registry`, `chart_interactive`, `chart_live`, `module_reloader`, `logging_setup`, `ui_dpi` |

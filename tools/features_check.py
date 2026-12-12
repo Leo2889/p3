@@ -40,6 +40,7 @@ from matplotlib.figure import Figure                             # noqa: E402
 
 import chart_data as dm                                          # noqa: E402
 import chart_grid                                                # noqa: E402
+import chart_bank
 import chart_live                                                # noqa: E402
 import signal_ml                                                 # noqa: E402
 import theme                                                     # noqa: E402
@@ -253,6 +254,35 @@ def test_grid_strips() -> str:
     return f"{len(grid._strips)} полос, шаг {step:.3f} — плавно"
 
 
+def test_bank_chart() -> str:
+    """График бюджета: 4 варианта × 3 кодека, линия 1 МБ и правда чисел."""
+    fig = Figure(figsize=(6, 4), dpi=80)
+    ax = chart_bank.draw(fig)
+    assert len(ax.patches) == len(chart_bank.VARIANTS) * len(chart_bank.CODECS), (
+        f"столбиков {len(ax.patches)}, ожидали 12"
+    )
+    assert ax.get_yscale() == "linear"
+    assert any(line.get_linestyle() == "--" for line in ax.lines), "нет линии бюджета"
+
+    # Те же числа, что в тексте сравнения: фразы 310 × 2 с в Opus 16 кбит/с.
+    phrases = chart_bank.size_mb(310, 2.0, 16.0)
+    assert abs(phrases - 1.211) < 0.01, f"фразы дают {phrases:.3f} МБ вместо 1,21"
+    assert abs(chart_bank.size_mb(240, 0.55, 16.0) - 0.258) < 0.01, "словарь считается неверно"
+
+    # Бюджет: в ADPCM влезает только словарь, в Opus 12 — всё.
+    fit_adpcm = [chart_bank.fits_budget(u, sec, 64.0) for _t, u, sec in chart_bank.VARIANTS]
+    fit_opus12 = [chart_bank.fits_budget(u, sec, 12.0) for _t, u, sec in chart_bank.VARIANTS]
+    # В ADPCM (1,03 МБ у словаря) в 1 МБ влезают только морфемы — это и есть
+    # главный вывод сравнения: тяжёлый кодек съедает весь бюджет.
+    assert fit_adpcm == [False, False, True, False], f"ADPCM: {fit_adpcm}"
+    assert all(fit_opus12), f"Opus 12: {fit_opus12}"
+
+    chart_bank.draw(fig, log_scale=True)
+    assert ax.get_yscale() == "log", "логарифмическая шкала не включилась"
+    assert len(ax.patches) == 12, "перерисовка плодит столбики"
+    return "12 столбиков, фразы 1,21 МБ, в ADPCM влезает 1 из 4"
+
+
 # ------------------------------------------------------------ живой график
 def test_live_server() -> str:
     model = PlotModel(n_points=256, distortion=10)
@@ -363,6 +393,7 @@ def main() -> int:
     check("три графика: без новых объектов", test_grid_reuses_artists)
     check("разница = добавленный шум", test_grid_diff_is_noise)
     check("полосы прокрутки под графиками", test_grid_strips)
+    check("график бюджета банка", test_bank_chart)
     check("живой график в браузере", test_live_server)
     check("реестр методов", test_metric_registry)
     check("методы различают сигналы", test_metrics_discriminate)

@@ -166,6 +166,8 @@ class Launcher(tk.Tk):
                    command=self.reload_chart_module).pack(side="left", padx=6)
         ttk.Button(tools, text="Осциллограф (3 графика)",
                    command=self.open_dashboard).pack(side="left", padx=6)
+        ttk.Button(tools, text="Бюджет банка (TTS)",
+                   command=self.open_bank).pack(side="left")
         ttk.Label(tools, textvariable=self.var_interactive, style="Sub.TLabel").pack(
             side="left", padx=(10, 0))
         ttk.Label(tools, textvariable=self.var_reload, style="Sub.TLabel").pack(
@@ -286,6 +288,14 @@ class Launcher(tk.Tk):
             LOG.info("Дашборд: окно с тремя графиками запущено")
         except Exception as exc:  # noqa: BLE001
             LOG.error("Дашборд не запустился: {}", exc)
+
+    def open_bank(self) -> None:
+        """График бюджета голосового банка (ui_bank)."""
+        try:
+            subprocess.Popen([sys.executable, "-m", "ui_bank"], cwd=str(ROOT))
+            LOG.info("Бюджет банка: окно с графиком запущено")
+        except Exception as exc:  # noqa: BLE001
+            LOG.error("Бюджет банка не запустился: {}", exc)
 
     def show_interactive(self) -> None:
         """Строит интерактивный график и открывает его в браузере."""
