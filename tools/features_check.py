@@ -32,20 +32,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import matplotlib                                                # noqa: E402
+import matplotlib
 
 matplotlib.use("Agg", force=True)          # проверки идут без окон
-import numpy as np                                              # noqa: E402
-from matplotlib.figure import Figure                             # noqa: E402
+import numpy as np
+from matplotlib.figure import Figure
 
-import chart_data as dm                                          # noqa: E402
-import chart_grid                                                # noqa: E402
 import chart_bank
-import chart_live                                                # noqa: E402
-import signal_ml                                                 # noqa: E402
-import theme                                                     # noqa: E402
-import ui_dpi                                                    # noqa: E402
-from chart_model import PlotModel                                # noqa: E402
+import chart_data as dm
+import chart_grid
+import chart_interactive
+import chart_live
+import signal_ml
+import theme
+import ui_dpi
+from chart_model import PlotModel
 
 PASS, FAIL = "PASS", "FAIL"
 results: list[tuple[str, str, str]] = []
@@ -57,7 +58,7 @@ def check(name: str, fn) -> None:
         results.append((PASS, name, detail))
     except AssertionError as exc:
         results.append((FAIL, name, str(exc)))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         results.append((FAIL, name, f"{type(exc).__name__}: {exc}"))
 
 
@@ -193,7 +194,7 @@ def test_grid_reuses_artists() -> str:
 
 def test_grid_diff_is_noise() -> str:
     """Разница «искажение − оригинал» — это ровно добавленный шум."""
-    fig, grid, model = _grid()
+    _fig, grid, model = _grid()
     payload = model.payload()
     diff = payload.y_diff
     assert payload.y_clean is not None and payload.y_clean.size == payload.y.size, (
@@ -221,7 +222,7 @@ def _near(value: float) -> float:
 
 def test_grid_strips() -> str:
     """Полоса прокрутки под каждым графиком: есть у всех и двигается дробно."""
-    fig, grid, model = _grid()
+    fig, grid, _model = _grid()
     got: list[float] = []
     grid.connect(fig.canvas, None, got.append)
     grid.sync_x(0.25, 0.60)
@@ -310,7 +311,15 @@ def test_live_server() -> str:
         assert second["version"] > first["version"], "версия не выросла"
 
         status, js = get("/plotly.min.js")
-        assert status == 200 and len(js) > 1_000_000, "plotly.min.js не отдаётся"
+        assert status == 200, "plotly.min.js не отдаётся"
+        # plotly ставится отдельно (requirements-interactive.txt). Без пакета
+        # сервер отдаёт страницу-подсказку — это штатное поведение, не ошибка.
+        if chart_interactive.installed("plotly"):
+            assert len(js) > 1_000_000, "plotly.min.js подозрительно мал"
+            js_note = f"JS {len(js) / 1024 / 1024:.1f} МБ"
+        else:
+            assert b"requirements-interactive" in js, "нет подсказки вместо JS"
+            js_note = "JS нет (plotly не установлен, отдана подсказка)"
 
         try:
             get("/not-found")
@@ -324,9 +333,9 @@ def test_live_server() -> str:
     try:
         get("/data")
         raise AssertionError("сервер отвечает после stop()")
-    except Exception:  # noqa: BLE001 — ожидаем любую сетевую ошибку
+    except Exception:
         pass
-    return f"{len(first['x'])} → {len(second['x'])} точек, JS {len(js) / 1024 / 1024:.1f} МБ"
+    return f"{len(first['x'])} → {len(second['x'])} точек, {js_note}"
 
 
 # --------------------------------------------------------- методы сравнения
@@ -346,7 +355,7 @@ def test_metric_registry() -> str:
 
 def test_metrics_discriminate() -> str:
     rng = np.random.default_rng(11)
-    x, ref = dm.generate("Meander", 1024, rng)
+    _x, ref = dm.generate("Meander", 1024, rng)
     same = signal_ml.compare(ref, ref.copy(), "копия",
                              methods="corr,coherence,dtw,rmse")
     noisy = signal_ml.compare(ref, dm.add_distortion(ref, 50, rng), "шум 50%",

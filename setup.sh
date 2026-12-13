@@ -9,6 +9,7 @@
 #   bash setup.sh              # создать/переиспользовать .venv
 #   bash setup.sh --force      # пересоздать .venv с нуля
 #   bash setup.sh --skip-deps  # только окружение, без установки пакетов
+#   bash setup.sh --interactive # ещё и plotly/bokeh/altair (браузерные графики)
 #   bash setup.sh --python /usr/bin/python3.12
 # ──────────────────────────────────────────────────────────────────────
 set -euo pipefail
@@ -20,12 +21,14 @@ VENV="$ROOT/.venv"
 VENV_PY="$VENV/bin/python"        # Linux/macOS/WSL; для git-bash подставится ниже
 FORCE=0
 SKIP_DEPS=0
+INTERACTIVE=0
 BASE_PY=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --force)      FORCE=1 ;;
     --skip-deps)  SKIP_DEPS=1 ;;
+  --interactive) INTERACTIVE=1 ;;
     --python)     shift; BASE_PY="${1:-}" ;;
     -h|--help)    sed -n '2,20p' "$0"; exit 0 ;;
     *)            echo "Неизвестный ключ: $1 (см. --help)" >&2; exit 2 ;;
@@ -87,10 +90,17 @@ if [ "$SKIP_DEPS" -eq 0 ]; then
 
   say "Ставлю requirements.txt (это может занять пару минут)"
   if ! "$VENV_PY" -m pip install --quiet -r requirements.txt; then
-    warn "Полный набор не встал — доставляю ядро и интерактив"
-    "$VENV_PY" -m pip install --quiet numpy matplotlib psutil loguru plotly bokeh altair \
+    warn "Полный набор не встал — доставляю ядро"
+    "$VENV_PY" -m pip install --quiet numpy matplotlib psutil loguru \
       || die "зависимости не установились; смотрите вывод выше"
     warn "PyQt6/wxPython пропущены: на Linux для wxPython нужны GTK-заголовки"
+  fi
+
+  # Интерактив (plotly/bokeh/altair) — отдельный файл и отдельный флаг.
+  if [ "$INTERACTIVE" -eq 1 ]; then
+    say "Ставлю requirements-interactive.txt (plotly, bokeh, altair, ~90 МБ)"
+    "$VENV_PY" -m pip install --quiet -r requirements-interactive.txt \
+      || warn "интерактив не встал: браузерные графики будут недоступны"
   fi
   ok "зависимости установлены"
 else

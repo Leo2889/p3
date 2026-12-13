@@ -31,14 +31,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import chart_data as dm
+import comparison_report as rp
 import logging_setup
-import chart_data as dm                                  # noqa: E402
-import comparison_report as rp                                # noqa: E402
-from session_diagnostics import Diagnostics                     # noqa: E402
-from memory_probe import MemoryProbe                          # noqa: E402
-from chart_model import MAX_ZOOM_STEPS, MIN_WINDOW_POINTS, PlotModel  # noqa: E402
-from session_controller import SessionController, SessionOptions     # noqa: E402
-from chart_render import check_bounds                       # noqa: E402
+from chart_model import MAX_ZOOM_STEPS, MIN_WINDOW_POINTS, PlotModel
+from chart_render import check_bounds
+from memory_probe import MemoryProbe
+from session_controller import SessionController, SessionOptions
+from session_diagnostics import Diagnostics
 
 PASS, FAIL = "PASS", "FAIL"
 results: list[tuple[str, str, str]] = []
@@ -50,7 +50,7 @@ def check(name: str, fn) -> None:
         results.append((PASS, name, ""))
     except AssertionError as exc:
         results.append((FAIL, name, str(exc)))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         results.append((FAIL, name, f"{type(exc).__name__}: {exc}"))
 
 

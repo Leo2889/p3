@@ -71,7 +71,7 @@ class SessionLog:
             except Exception:  # noqa: BLE001
                 pass
 
-    def __enter__(self) -> "SessionLog":
+    def __enter__(self) -> SessionLog:
         return self
 
     def __exit__(self, *exc) -> None:

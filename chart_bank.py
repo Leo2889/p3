@@ -75,8 +75,6 @@ def draw(fig, log_scale: bool = False):
     if ax is None:
         ax = fig.add_axes((0.095, 0.155, 0.885, 0.735))
         fig._bank_ax = ax
-        style_axes(ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED,
-                   title="Голосовой банк: сколько Flash занимает каждый вариант")
 
     ax.clear()
     style_axes(ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED,
@@ -90,7 +88,7 @@ def draw(fig, log_scale: bool = False):
         heights = [size_mb(units, unit_sec, kbps) for _t, units, unit_sec in VARIANTS]
         bars = ax.bar(x + offsets[index], heights, BAR_WIDTH, color=color,
                       edgecolor=theme.BG, linewidth=0.6, label=codec, zorder=3)
-        for bar, height in zip(bars, heights):
+        for bar, height in zip(bars, heights, strict=True):
             top = max(top, height)
             ax.annotate(
                 _fmt_mb(height), (bar.get_x() + bar.get_width() / 2.0, height),
@@ -133,8 +131,6 @@ def _fmt_mb(value: float) -> str:
     """Подпись столбика: до 0,1 МБ точность другая, иначе нули не читаются."""
     if value < 0.1:
         return f"{value * 1024:.0f} КБ"
-    if value < 1.0:
-        return f"{value:.2f}".replace(".", ",")
     return f"{value:.2f}".replace(".", ",")
 
 

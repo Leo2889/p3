@@ -234,7 +234,7 @@ class GrowingSeries:
 
     def append(self, fraction: float = GROWTH_STEP) -> int:
         """Дописывает ``fraction`` от ``n0`` точек. Возвращает, сколько добавилось."""
-        step = max(1, int(round(self.n0 * float(fraction))))
+        step = max(1, round(self.n0 * float(fraction)))
         step = min(step, self.capacity - self.size)
         if step <= 0:
             return 0

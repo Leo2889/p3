@@ -39,14 +39,18 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import chart_data                                            # noqa: E402
-import chart_interactive                                     # noqa: E402
-import logging_setup                                         # noqa: E402
-import module_reloader                                       # noqa: E402
-from app_registry import APPS, ORDER, child_cmd              # noqa: E402
-from chart_model import PlotModel                            # noqa: E402
-from comparison_report import (                              # noqa: E402
-    best_per_toolkit, format_conclusions, format_table, load_summaries, write_markdown,
+import chart_data
+import chart_interactive
+import logging_setup
+import module_reloader
+from app_registry import APPS, ORDER, child_cmd
+from chart_model import PlotModel
+from comparison_report import (
+    best_per_toolkit,
+    format_conclusions,
+    format_table,
+    load_summaries,
+    write_markdown,
 )
 
 LOG = logging_setup.log
@@ -94,7 +98,12 @@ def interactive_mode(library: str, kind: str, points: int, open_browser: bool) -
         )
         print(f"[OK  ] {library:<7} {path}")
         return 0
-    except Exception as exc:  # noqa: BLE001
+    except ModuleNotFoundError as exc:
+        # plotly/bokeh/altair живут в отдельном файле: подсказываем, чего не хватает.
+        print(f"[FAIL] {library}: нет модуля {exc.name}. Поставьте интерактив:\n"
+              "       python -m pip install -r requirements-interactive.txt")
+        return 2
+    except Exception as exc:
         LOG.exception("Интерактивный график не построен: {}", exc)
         print(f"[FAIL] {library}: {exc}")
         return 1
@@ -105,6 +114,14 @@ def reload_mode(cycles: int, target: str, kind: str, points: int) -> int:
     """Гоняет перезагрузку модуля и каждый раз проверяет, что он снова работает."""
     import shutil
     import tempfile
+
+    module_name = {"chart_plotly": "plotly", "chart_bokeh": "bokeh",
+                   "chart_altair": "altair"}.get(target)
+    if module_name and not chart_interactive.installed(module_name):
+        print(f"[FAIL] {target}: нужен {module_name}, а его нет.\n"
+              "       python -m pip install -r requirements-interactive.txt\n"
+              "       или выберите другую цель: --reload-target chart_bokeh")
+        return 2
 
     model = PlotModel(n_points=points, seed=7)
     payload = model.generate(kind)
@@ -152,7 +169,7 @@ def ml_mode(reference_kind: str, points: int, methods=None) -> int:
     import signal_ml
 
     rng = np.random.default_rng(2026)
-    ref_x, ref = chart_data.generate(reference_kind, points, rng)
+    _ref_x, ref = chart_data.generate(reference_kind, points, rng)
     n = ref.size
 
     # Сдвиг по-настоящему: хвост уезжает за край и заменяется продолжением

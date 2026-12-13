@@ -30,7 +30,11 @@ def render(payload, path: str | Path, title: str = "") -> Path:
     """Пишет автономный HTML с интерактивным графиком и возвращает путь."""
     from bokeh.embed import file_html
     from bokeh.models import (
-        BoxZoomTool, HoverTool, PanTool, ResetTool, WheelZoomTool,
+        BoxZoomTool,
+        HoverTool,
+        PanTool,
+        ResetTool,
+        WheelZoomTool,
     )
     from bokeh.plotting import figure
     from bokeh.resources import INLINE

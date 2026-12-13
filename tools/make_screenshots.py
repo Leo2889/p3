@@ -158,6 +158,11 @@ def shot_wx() -> None:
     win._on_zoom_in()
     win._scroll_to("x", 0.25)
     _pump(app.Yield, 0.4)
+    # GenButton рисует себя сам, и до первого EVT_PAINT в кадр попадает
+    # белая заготовка: без явного Refresh кнопки на снимке пустые.
+    win.Refresh()
+    win.Update()
+    _pump(app.Yield, 0.8)
     snap(int(win.GetHandle()), "03-wxpython")
     win.Destroy()
 

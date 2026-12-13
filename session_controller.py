@@ -21,9 +21,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import chart_data as data_mod
-from session_diagnostics import Diagnostics
-from memory_probe import MemoryProbe
 from chart_model import PlotModel, ViewPayload
+from memory_probe import MemoryProbe
+from session_diagnostics import Diagnostics
 from session_files import SessionLog
 from signals import Signal
 

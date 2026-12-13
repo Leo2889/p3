@@ -27,20 +27,23 @@ import matplotlib
 
 matplotlib.use("Agg", force=True)
 
-from matplotlib.backends.backend_agg import FigureCanvasAgg           # noqa: E402
-from matplotlib.figure import Figure                                  # noqa: E402
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import chart_data as dm                                  # noqa: E402
+import chart_data as dm
 import logging_setup
-import theme                                       # noqa: E402
-from chart_model import ViewPayload                            # noqa: E402
-from session_controller import SessionController, SessionOptions     # noqa: E402
-from chart_render import (                               # noqa: E402
-    check_bounds, configure_matplotlib, enforce_clipping, style_axes,
+import theme
+from chart_model import ViewPayload
+from chart_render import (
+    check_bounds,
+    configure_matplotlib,
+    enforce_clipping,
+    style_axes,
 )
+from session_controller import SessionController, SessionOptions
 
 
 class HeadlessCanvas:

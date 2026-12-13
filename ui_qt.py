@@ -32,28 +32,40 @@ import matplotlib
 
 matplotlib.use("QtAgg", force=True)
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: E402
-from matplotlib.figure import Figure                             # noqa: E402
-
-from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot  # noqa: E402
-from PyQt6.QtGui import QDesktopServices, QFont                          # noqa: E402
-from PyQt6.QtWidgets import (                                            # noqa: E402
-    QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton,
-    QScrollArea, QScrollBar, QSizePolicy, QVBoxLayout, QWidget,
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QDesktopServices, QFont
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QScrollBar,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
 
+import chart_grid
+import chart_live
 import logging_setup
-import theme                                                 # noqa: E402
-from cli_options import build_parser                                      # noqa: E402
-from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe        # noqa: E402
-from chart_model import ViewPayload                                     # noqa: E402
-from session_controller import SessionController, SessionOptions              # noqa: E402
-import chart_grid                                                       # noqa: E402
-import chart_live                                                       # noqa: E402
-import ui_dpi                                                           # noqa: E402
-from chart_render import configure_matplotlib                    # noqa: E402
-
+import theme
+import ui_common
+import ui_dpi
+from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe
+from chart_model import ViewPayload
+from chart_render import configure_matplotlib
+from cli_options import build_parser
+from session_controller import SessionController, SessionOptions
 
 QSS = f"""
 QMainWindow, #root, #side, #left {{ background: {theme.BG}; }}
@@ -137,7 +149,7 @@ class ZoomCanvas(FigureCanvasQTAgg):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.CrossCursor)
 
-    def wheelEvent(self, event) -> None:  # noqa: N802 — API Qt
+    def wheelEvent(self, event) -> None:
         delta = event.angleDelta().y()
         if delta:
             self._on_wheel(1 if delta > 0 else -1)
@@ -293,8 +305,20 @@ class QtCompareWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
 
+        # --- телеметрия: строки и порядок из ui_common, как в Tk и wx ----
+        for sec in ui_common.TOP_SECTIONS:
+            _body, grid = self._card(lay, sec.title)
+            for row, (label, key) in enumerate(sec.rows):
+                self._row(grid, row, label, key)
+            if sec.bar:
+                self.bar = QProgressBar()
+                self.bar.setRange(0, 100)
+                self.bar.setTextVisible(False)
+                self.bar.setFixedHeight(6)
+                grid.addWidget(self.bar, len(sec.rows), 0, 1, 2)
+
         # --- управление: всё, что влияет на картинку, в одной карточке ----
-        body, grid = self._card(lay, theme.SEC_GRAPH)
+        _body, grid = self._card(lay, theme.SEC_GRAPH)
         self.combo = QComboBox()
         self.combo.addItems(list(GRAPH_TYPES))
         self.combo.currentTextChanged.connect(self._on_kind_changed)
@@ -312,7 +336,7 @@ class QtCompareWindow(QMainWindow):
 
         grid.addWidget(QLabel("Скорость"), 3, 0)
         self.cmb_speed = QComboBox()
-        self.cmb_speed.addItems(["60 мс", "100 мс", "200 мс", "350 мс", "500 мс", "1000 мс"])
+        self.cmb_speed.addItems(list(ui_common.SPEED_CHOICES))
         self.cmb_speed.setCurrentText(f"{self.opts.stress_interval_ms} мс")
         self.cmb_speed.currentTextChanged.connect(self._on_speed_changed)
         grid.addWidget(self.cmb_speed, 3, 1)
@@ -333,22 +357,17 @@ class QtCompareWindow(QMainWindow):
         self.btn_pause.clicked.connect(self._on_pause_clicked)
         grid.addWidget(self.btn_pause, 6, 0, 1, 2)
 
-        self.chk = QCheckBox(theme.CHK_STRESS)
-        self.chk.setChecked(self._stress_on)
-        self.chk.toggled.connect(self._on_stress_toggled)
-        grid.addWidget(self.chk, 7, 0, 1, 2)
-
         btn_show = _named(QPushButton(theme.BTN_SHOW), "accent")
         btn_show.clicked.connect(self._on_show_clicked)
-        grid.addWidget(btn_show, 8, 0, 1, 2)
+        grid.addWidget(btn_show, 7, 0, 1, 2)
 
         btn_live = QPushButton(theme.BTN_LIVE)
         btn_live.clicked.connect(self._on_live_browser)
-        grid.addWidget(btn_live, 9, 0, 1, 2)
+        grid.addWidget(btn_live, 8, 0, 1, 2)
         grid.setColumnStretch(1, 1)
 
         # --- масштаб -----------------------------------------------------
-        body, grid = self._card(lay, theme.SEC_ZOOM)
+        _body, grid = self._card(lay, theme.SEC_ZOOM)
         btn_in = QPushButton(theme.BTN_ZOOM_IN)
         btn_out = QPushButton(theme.BTN_ZOOM_OUT)
         btn_reset = QPushButton(theme.BTN_RESET)
@@ -363,27 +382,17 @@ class QtCompareWindow(QMainWindow):
         self.lbl_zoom = _named(QLabel("Масштаб 1× · весь ряд"), "hint")
         grid.addWidget(self.lbl_zoom, 1, 0, 1, 3)
 
-        # --- телеметрия --------------------------------------------------
-        body, grid = self._card(lay, theme.SEC_MEM)
-        self._row(grid, 0, "RSS процесса", "rss")
-        self._row(grid, 1, "Δ с начала", "delta")
-        self._row(grid, 2, "Тренд", "slope")
-        self._row(grid, 3, "Потоков", "threads")
+        # --- итоги сессии ------------------------------------------------
+        for sec in ui_common.BOTTOM_SECTIONS:
+            _body, grid = self._card(lay, sec.title)
+            for row, (label, key) in enumerate(sec.rows):
+                self._row(grid, row, label, key)
 
-        body, grid = self._card(lay, theme.SEC_RAM)
-        self._row(grid, 0, "Занято / свободно", "ram")
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
-        grid.addWidget(self.bar, 1, 0, 1, 2)
-
-        body, grid = self._card(lay, theme.SEC_SESSION)
-        self._row(grid, 0, "Время работы", "uptime")
-        self._row(grid, 1, "Перерисовок", "renders")
-        self._row(grid, 2, "Последний кадр", "render_ms")
-        self._row(grid, 3, "Нарушений клипа", "clip")
-        self._row(grid, 4, "Экран", "screen")
+        # Стресс-тест вне карточки: это режим работы, а не настройка графика.
+        self.chk = QCheckBox(theme.CHK_STRESS)
+        self.chk.setChecked(self._stress_on)
+        self.chk.toggled.connect(self._on_stress_toggled)
+        lay.addWidget(self.chk)
 
         # --- действия: две кнопки в один ряд -----------------------------
         actions = QHBoxLayout()
@@ -670,7 +679,7 @@ class QtCompareWindow(QMainWindow):
             self.ctrl.stress_tick()
 
     # ============================================================== закрытие
-    def closeEvent(self, event) -> None:  # noqa: N802 — API Qt
+    def closeEvent(self, event) -> None:
         if self._closing:
             event.accept()
             return

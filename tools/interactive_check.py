@@ -21,11 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import chart_data
+import chart_interactive
 import logging_setup
-import chart_data                                        # noqa: E402
-import logging_setup
-import chart_interactive                                 # noqa: E402
-from chart_model import PlotModel                        # noqa: E402
+from chart_model import PlotModel
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,12 +53,18 @@ def main(argv: list[str] | None = None) -> int:
             )
             size_kb = path.stat().st_size / 1024
             print(f"[OK  ] {lib:<7} {size_kb:8.0f} КБ  {path}")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             failed += 1
             print(f"[FAIL] {lib:<7} {type(exc).__name__}: {exc}")
 
     print(f"\nИтог: {len(libs) - failed}/{len(libs)} библиотек отрисовали график")
-    return 0 if libs and not failed else 1
+    if not libs:
+        # Интерактив ставится отдельно (requirements-interactive.txt): пустой
+        # список — это пропуск проверки, а не провал.
+        print("Пропущено: ни plotly, ни bokeh, ни altair не установлены.\n"
+              "          python -m pip install -r requirements-interactive.txt")
+        return 0
+    return 0 if not failed else 1
 
 
 if __name__ == "__main__":

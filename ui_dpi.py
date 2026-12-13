@@ -52,7 +52,7 @@ class ScreenInfo:
 
     @property
     def scale_pct(self) -> int:
-        return int(round(self.scale * 100))
+        return round(self.scale * 100)
 
     def label(self) -> str:
         return (f"Экран {self.width}×{self.height} · DPI {self.dpi:.0f} · "
@@ -162,7 +162,7 @@ def screen_info(hwnd: int | None = None) -> ScreenInfo:
 
 def scaled(value: float, scale: float) -> int:
     """Пиксели проекта (при 96 DPI) → пиксели текущего монитора."""
-    return int(round(float(value) * float(scale)))
+    return round(float(value) * float(scale))
 
 
 # ──────────────────────────────────────────────────────────────────────

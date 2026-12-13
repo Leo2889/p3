@@ -35,12 +35,16 @@ import logging_setup
 import module_reloader
 import theme as th
 import ui_dpi
+from app_registry import APPS, ORDER, ROOT, child_cmd
 from chart_data import N_POINTS
 from chart_model import PlotModel
 from comparison_report import (
-    best_per_toolkit, format_conclusions, format_table, load_summaries, write_markdown,
+    best_per_toolkit,
+    format_conclusions,
+    format_table,
+    load_summaries,
+    write_markdown,
 )
-from app_registry import APPS, ORDER, ROOT, child_cmd
 
 LOG = logging_setup.log
 
@@ -55,7 +59,7 @@ class Launcher(tk.Tk):
         self._screen = ui_dpi.apply_tk(self)
         self.geometry(f"{ui_dpi.scaled(1060, self._screen.scale)}"
                       f"x{ui_dpi.scaled(740, self._screen.scale)}")
-        self.minsize(ui_dpi.scaled(960, self._screen.scale),
+        self.minsize(ui_dpi.scaled(1024, self._screen.scale),
                      ui_dpi.scaled(660, self._screen.scale))
 
         self.procs: dict[str, subprocess.Popen] = {}
@@ -83,7 +87,7 @@ class Launcher(tk.Tk):
         self._build()
         self._attach_logging()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(1000, self._poll)
+        self._poll_job = self.after(1000, self._poll)
 
     # ------------------------------------------------------------- оформление
     def _build_styles(self) -> None:
@@ -117,7 +121,7 @@ class Launcher(tk.Tk):
 
     def _build(self) -> None:
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(4, weight=1)
+        self.grid_rowconfigure(6, weight=1)
 
         head = ttk.Frame(self)
         head.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 6))
@@ -151,8 +155,10 @@ class Launcher(tk.Tk):
         ttk.Button(controls, text="Открыть логи", command=self.open_logs).pack(side="left", padx=6)
 
         # ---- ряд «интерактив + горячая перезагрузка» ---------------------
+        # Три ряда вместо одного: в один они требовали 1520 px при 1028
+        # доступных, и подпись про зум сжималась до нечитаемых 62 px.
         tools = ttk.Frame(self)
-        tools.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 8))
+        tools.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 6))
         ttk.Label(tools, text="Интерактив:").pack(side="left")
         combo = ttk.Combobox(tools, textvariable=self.var_lib, values=self._libs,
                              state="readonly", width=9)
@@ -164,20 +170,29 @@ class Launcher(tk.Tk):
                    command=self.show_live).pack(side="left", padx=(6, 0))
         ttk.Button(tools, text="Перезагрузить модуль",
                    command=self.reload_chart_module).pack(side="left", padx=6)
-        ttk.Button(tools, text="Осциллограф (3 графика)",
-                   command=self.open_dashboard).pack(side="left", padx=6)
-        ttk.Button(tools, text="Бюджет банка (TTS)",
-                   command=self.open_bank).pack(side="left")
-        ttk.Label(tools, textvariable=self.var_interactive, style="Sub.TLabel").pack(
-            side="left", padx=(10, 0))
-        ttk.Label(tools, textvariable=self.var_reload, style="Sub.TLabel").pack(
+
+        # Отдельные окна — своя задача, свой ряд, чтобы не мешаться с браузером.
+        extra = ttk.Frame(self)
+        extra.grid(row=4, column=0, sticky="ew", padx=16, pady=(0, 6))
+        ttk.Label(extra, text="Отдельные окна:").pack(side="left")
+        ttk.Button(extra, text="Осциллограф (3 графика)",
+                   command=self.open_dashboard).pack(side="left", padx=(6, 0))
+        ttk.Button(extra, text="Бюджет банка (TTS)",
+                   command=self.open_bank).pack(side="left", padx=6)
+
+        # Подписи-состояния отдельной строкой: они длинные и в ряду кнопок
+        # обрезались первыми.
+        status = ttk.Frame(self)
+        status.grid(row=5, column=0, sticky="ew", padx=16, pady=(0, 8))
+        ttk.Label(status, textvariable=self.var_interactive, style="Sub.TLabel").pack(side="left")
+        ttk.Label(status, textvariable=self.var_reload, style="Sub.TLabel").pack(
             side="left", padx=(14, 0))
 
         self.txt = tk.Text(self, height=13, wrap="none", bd=0, highlightthickness=1,
                            highlightbackground=th.BORDER, bg=th.PLOT_BG, fg=th.MUTED,
                            insertbackground=th.FG, font=("Consolas", 9), padx=8, pady=6,
                            state="disabled")
-        self.txt.grid(row=4, column=0, sticky="nsew", padx=16, pady=(0, 14))
+        self.txt.grid(row=6, column=0, sticky="nsew", padx=16, pady=(0, 14))
 
         self._log("Готово. Выберите библиотеку или «Запустить все три».")
         self._log("Часовой тест: длительность 3600 + стресс-тест. Отчёт печатается в консоль "
@@ -305,7 +320,7 @@ class Launcher(tk.Tk):
             path = Path(chart_interactive.render(
                 payload, lib, log_dir=ROOT / "logs", open_browser=True
             ))
-        except Exception as exc:  # noqa: BLE001 — окно не должно падать
+        except Exception as exc:
             LOG.exception("{}: интерактивный график не построен", lib)
             self.var_interactive.set(f"{lib}: ошибка — {exc}")
             return
@@ -326,7 +341,7 @@ class Launcher(tk.Tk):
             url = self._live.start()
             self._live.update(self._live_model.payload())
             self._live.open()
-        except Exception as exc:  # noqa: BLE001 — окно не должно падать
+        except Exception as exc:
             LOG.exception("Живой график не запустился")
             self.var_interactive.set(f"живой график: ошибка — {exc}")
             return
@@ -360,7 +375,7 @@ class Launcher(tk.Tk):
             payload = PlotModel(n_points=512, seed=3).generate(chart_data.GRAPH_TYPES[0])
             chart_interactive.render(payload, lib, log_dir=probe_dir, open_browser=False)
             works = "рендер ок"
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             works = f"рендер упал: {exc}"
             LOG.exception("{}: после перезагрузки рендер не работает", lib)
         finally:
@@ -390,9 +405,11 @@ class Launcher(tk.Tk):
             proc = self.procs.get(key)
             if proc is not None and proc.poll() is None:
                 proc.terminate()
-        if getattr(self, "_live_job", None) is not None:
-            self.after_cancel(self._live_job)
-            self._live_job = None
+        for attr in ("_live_job", "_poll_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                self.after_cancel(job)
+                setattr(self, attr, None)
         if getattr(self, "_live", None) is not None:
             self._live.stop()
         LOG.info("Лаунчер закрыт")
@@ -442,6 +459,10 @@ class Launcher(tk.Tk):
             LOG.error("  полный вывод: {}", entry[0])
 
     def _poll(self) -> None:
+        if getattr(self, "_closed", False):
+            # Окно уже закрыто, а задачи after продолжают звонить в виджеты —
+            # это и есть тот самый TclError после выхода.
+            return
         for key, var in self.status_labels.items():
             proc = self.procs.get(key)
             if proc is None:
@@ -451,7 +472,7 @@ class Launcher(tk.Tk):
             else:
                 var.set(f"○ завершено · код {proc.returncode}")
                 self._report_child(key, proc.returncode)
-        self.after(1000, self._poll)
+        self._poll_job = self.after(1000, self._poll)
 
 
 def main() -> int:

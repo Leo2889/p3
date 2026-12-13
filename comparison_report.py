@@ -93,7 +93,7 @@ def slope_text(mem: dict) -> str:
 
 
 def _row(values: list[str]) -> str:
-    cells = [str(v)[:w].ljust(w) for v, (_, w) in zip(values, COLUMNS)]
+    cells = [str(v)[:w].ljust(w) for v, (_, w) in zip(values, COLUMNS, strict=False)]
     return " | ".join(cells)
 
 

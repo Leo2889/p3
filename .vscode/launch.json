@@ -6,7 +6,7 @@
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/run.py",
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -16,7 +16,7 @@
       "type": "debugpy",
       "request": "launch",
       "module": "ui_tk",
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -26,7 +26,7 @@
       "type": "debugpy",
       "request": "launch",
       "module": "ui_qt",
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -36,7 +36,7 @@
       "type": "debugpy",
       "request": "launch",
       "module": "ui_wx",
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -47,7 +47,7 @@
       "request": "launch",
       "module": "ui_qt",
       "args": ["--duration", "3600", "--stress", "--stress-interval", "500"],
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -57,7 +57,7 @@
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/tools/smoke_test.py",
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -68,7 +68,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/tools/soak_test.py",
       "args": ["--duration", "60", "--fps", "20"],
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -79,7 +79,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/run.py",
       "args": ["--interactive", "plotly"],
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -90,7 +90,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/run.py",
       "args": ["--interactive", "bokeh"],
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -101,7 +101,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/run.py",
       "args": ["--interactive", "altair"],
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false
@@ -112,7 +112,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/run.py",
       "args": ["--reload", "10"],
-      "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "python": "${command:python.interpreterPath}",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": false

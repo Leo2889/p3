@@ -23,14 +23,15 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, List, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
 log = logging.getLogger(__name__)
 
 Slot = Callable[..., Any]
 
 
-def _key(slot: Slot) -> Tuple[Any, Any]:
+def _key(slot: Slot) -> tuple[Any, Any]:
     """Нормализует слот для сравнения: bound method сравнивается по (obj, func)."""
     owner = getattr(slot, "__self__", None)
     func = getattr(slot, "__func__", None)
@@ -42,11 +43,11 @@ def _key(slot: Slot) -> Tuple[Any, Any]:
 class Signal:
     """Один канал событий: connect / disconnect / emit."""
 
-    __slots__ = ("name", "_slots")
+    __slots__ = ("_slots", "name")
 
     def __init__(self, name: str = "signal") -> None:
         self.name = name
-        self._slots: List[Tuple[Tuple[Any, Any], Slot]] = []
+        self._slots: list[tuple[tuple[Any, Any], Slot]] = []
 
     # ------------------------------------------------------------------ API
     def connect(self, slot: Slot) -> Slot:
@@ -57,7 +58,7 @@ class Signal:
             self._slots.append((key, slot))
         return slot
 
-    def disconnect(self, slot: Optional[Slot] = None) -> None:
+    def disconnect(self, slot: Slot | None = None) -> None:
         if slot is None:
             self.clear()
             return
@@ -71,11 +72,11 @@ class Signal:
         """Вызывает все слоты. Возвращает число успешно отработавших."""
         ok = 0
         # Копия списка: слот вправе отключиться во время обработки.
-        for _key_, slot in list(self._slots):
+        for _key, slot in list(self._slots):
             try:
                 slot(*args, **kwargs)
                 ok += 1
-            except Exception:  # noqa: BLE001 — GUI не должен падать из-за слота
+            except Exception:
                 log.exception("Ошибка в слоте сигнала %r", self.name)
         return ok
 

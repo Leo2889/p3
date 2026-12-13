@@ -39,7 +39,7 @@ def _records(payload) -> list[dict]:
     """Данные в виде списка записей — формат, который понимает Vega-Lite."""
     xs = payload.x.tolist() if hasattr(payload.x, "tolist") else list(payload.x)
     ys = payload.y.tolist() if hasattr(payload.y, "tolist") else list(payload.y)
-    return [{"x": float(x), "y": float(y)} for x, y in zip(xs, ys)]
+    return [{"x": float(x), "y": float(y)} for x, y in zip(xs, ys, strict=False)]
 
 
 def build_chart(payload, title: str = ""):

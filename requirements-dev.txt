@@ -1,3 +1,6 @@
-﻿# Пусто намеренно: сюда дописываются личные инструменты (ruff, mypy, pytest).
-# setup.cmd/setup.sh этот файл не читают — чтобы не тянуть лишнее в .venv проекта.
-
+# Только для разработки: линтер и статический анализ.
+#
+#   python -m pip install -r requirements-dev.txt
+#   .venv\Scripts\ruff check .
+#   .venv\Scripts\ruff check --fix .
+ruff>=0.6

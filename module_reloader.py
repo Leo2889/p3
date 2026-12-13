@@ -127,7 +127,7 @@ def reload_module(module_name: str, *, required: tuple[str, ...] = REQUIRED_ATTR
     # Маркер на старом объекте: если после импорта его нет — модуль собран заново.
     sentinel = object()
     try:
-        setattr(current, "_reload_sentinel", sentinel)
+        current._reload_sentinel = sentinel
     except Exception:  # noqa: BLE001 - у некоторых модулей модуль может быть read-only
         sentinel = None
 

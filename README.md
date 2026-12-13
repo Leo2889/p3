@@ -62,7 +62,7 @@ wxPython + FigureCanvasWxAgg  ─┘
 | `.gitignore` с `__pycache__` и пустые папки в git | `.gitignore`, `logs/.gitkeep`, `charts/.gitkeep` | видно в корне репозитория |
 | Логирование loguru: консоль, файл с ротацией, панель окна | `logging_setup.py` | `python run.py --app qt --log-level DEBUG` |
 | Горячая перезагрузка модуля графиков с замером RSS | `module_reloader.py` | `python run.py --reload 10` |
-| Интерактивные графики plotly / bokeh / altair (мышь, колесо) | `chart_interactive.py`, `chart_plotly.py`, `chart_bokeh.py`, `chart_altair.py` | `python run.py --interactive all --no-open` |
+| Интерактивные графики plotly / bokeh / altair (мышь, колесо) | `chart_interactive.py`, `chart_plotly.py`, `chart_bokeh.py`, `chart_altair.py` | `python run.py --interactive all --no-open` (нужен `setup.cmd -Interactive`) |
 | Рост линии вместо полной перерисовки 4096 точек | `chart_data.GrowingSeries`, `chart_model.advance` | `python tools/growth_check.py` |
 | Зум не сбрасывается, история линии сохраняется | `chart_model` (постоянные домены + окна просмотра) | колесо мыши в окне, подождать 10 кадров — масштаб на месте |
 | Прокрутка по горизонтали и вертикали | `chart_model.set_view_frac`, скроллбары в `ui_*` | полосы прокрутки справа и снизу от графика |
@@ -164,18 +164,41 @@ start.cmd            :: запустить лаунчер
 `setup.cmd` сам находит Python 3.10+ (`py -3.12` → `py -3` → `python` → `python3`),
 создаёт `.venv`, обновляет pip, ставит `requirements.txt` и печатает таблицу
 проверенных импортов. Если PyQt6 или wxPython не встали (частая история на
-Windows), он доставит ядро и интерактив, а проект продолжит работать в
-Tkinter-режиме — предупредит об этом в конце.
+Windows), он доставит ядро, а проект продолжит работать в Tkinter-режиме —
+предупредит об этом в конце.
+
+Зависимости разделены на три файла, чтобы не тащить 90 МБ ради одной кнопки:
+
+| Файл | Что внутри | Когда нужен |
+|---|---|---|
+| `requirements.txt` | numpy, matplotlib, psutil, loguru, PyQt6, wxPython | всегда |
+| `requirements-interactive.txt` | plotly, bokeh, altair (~90 МБ) | кнопки «Показать в браузере» и «В браузере (живой)» |
+| `requirements-dev.txt` | ruff | только для правок кода |
+
+Без интерактивного файла проект работает целиком, кроме четырёх браузерных
+режимов: `chart_interactive` пишет «не установлен plotly», а живой сервер
+отдаёт страницу с той же подсказкой вместо пустого экрана.
 
 ```bat
-setup.cmd -Force        :: пересоздать окружение с нуля
-setup.cmd -SkipDeps     :: только создать .venv
+setup.cmd -Force          :: пересоздать окружение с нуля
+setup.cmd -SkipDeps       :: только создать .venv
+setup.cmd -Interactive    :: доставить plotly/bokeh/altair
+```
+
+Линтер (только для разработки):
+
+```bat
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\ruff.exe check .
 ```
 
 Проверка вручную:
 
 ```
-.\.venv\Scripts\python.exe -c "import numpy, matplotlib, psutil, loguru, plotly, bokeh, altair; print('ok')"
+.\.venv\Scripts\python.exe -c "import numpy, matplotlib, psutil, loguru; print('ядро ok')"
+# интерактив ставится отдельно и только если он нужен:
+.\setup.cmd -Interactive
+.\.venv\Scripts\python.exe -c "import plotly, bokeh, altair; print('интерактив ok')"
 ```
 
 ### WSL / Linux / macOS
@@ -184,6 +207,7 @@ setup.cmd -SkipDeps     :: только создать .venv
 bash setup.sh               # .venv + зависимости
 bash setup.sh --force       # пересоздать .venv
 bash setup.sh --skip-deps   # только окружение
+bash setup.sh --interactive # + plotly/bokeh/altair для браузерных графиков
 ./.venv/bin/python run.py   # лаунчер
 ```
 

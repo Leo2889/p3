@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sys
 from pathlib import Path
 
@@ -20,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import chart_data  # noqa: E402
-from chart_model import PlotModel  # noqa: E402
+import chart_data
+from chart_model import PlotModel
 
 FAILED: list[str] = []
 
@@ -170,7 +171,7 @@ def test_view_stable() -> None:
         ys.add((round(p.ylim[0], 9), round(p.ylim[1], 9)))
     # По X окно при 1× равно всему ряду: левый край неподвижен, правый растёт
     # вместе с данными — это и есть «график идёт дальше», без прыжков.
-    grows = all(b[1] > a[1] for a, b in zip(xs, xs[1:]))
+    grows = all(b[1] > a[1] for a, b in itertools.pairwise(xs))
     anchored = all(abs(x[0] - xs[0][0]) < 1e-9 for x in xs)
     check("пределы X едут вместе с данными", grows and anchored,
           f"правый край {xs[0][1]:.1f} → {xs[-1][1]:.1f}")

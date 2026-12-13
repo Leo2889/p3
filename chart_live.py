@@ -33,20 +33,36 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
-
 from loguru import logger
 
 #: Сколько миллионов символов JS держим в памяти после первого запроса.
 _PLOTLY_JS: bytes | None = None
 
+#: Что отдать вместо plotly.min.js, если пакета нет: страница скажет об этом сама.
+_NO_PLOTLY_JS = """document.addEventListener("DOMContentLoaded", function () {
+  document.body.innerHTML =
+    '<pre style="color:#e6e9ef;background:#0f141b;font:14px monospace;padding:24px">' +
+    'plotly не установлен, поэтому график не нарисовать.\\n\\n' +
+    'Поставьте интерактивные библиотеки:\\n' +
+    '    python -m pip install -r requirements-interactive.txt</pre>';
+});"""
+
 
 def _plotly_js() -> bytes:
-    """Файл plotly.min.js из установленного пакета (кешируется)."""
+    """Файл plotly.min.js из установленного пакета (кешируется).
+
+    plotly теперь ставится отдельно (``requirements-interactive.txt``), поэтому
+    пакета может не быть. Тогда отдаём короткий скрипт с объяснением: страница
+    откроется и скажет, чего не хватает, вместо пустого экрана.
+    """
     global _PLOTLY_JS
     if _PLOTLY_JS is None:
-        from plotly.offline import get_plotlyjs
-
-        _PLOTLY_JS = get_plotlyjs().encode("utf-8")
+        try:
+            from plotly.offline import get_plotlyjs
+        except ImportError:
+            _PLOTLY_JS = _NO_PLOTLY_JS.encode("utf-8")
+        else:
+            _PLOTLY_JS = get_plotlyjs().encode("utf-8")
     return _PLOTLY_JS
 
 
@@ -130,9 +146,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     server_version = "LiveChart/1.0"
     #: Ссылка на LiveChart — выставляется при создании сервера.
-    chart: "LiveChart | None" = None
+    chart: LiveChart | None = None
 
-    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+    def log_message(self, fmt: str, *args) -> None:
         """Молчим: базовый класс пишет каждый запрос в stderr."""
         logger.trace("live http: " + fmt, *args)
 
@@ -147,7 +163,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass  # вкладку закрыли — это норма, а не ошибка
 
-    def do_GET(self) -> None:  # noqa: N802 — имя задано стандартом
+    def do_GET(self) -> None:
         chart = self.chart
         if chart is None:
             self._send(500, b"no chart", "text/plain; charset=utf-8")

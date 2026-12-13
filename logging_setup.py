@@ -75,7 +75,7 @@ def setup(
     console: bool = True,
     file: bool = True,
     colorize: bool | None = None,
-) -> "logger.__class__":
+) -> logger.__class__:
     """Настраивает loguru. Идемпотентно: второй вызов меняет только уровень."""
     global _configured
 

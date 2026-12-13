@@ -321,7 +321,7 @@ def metric_envelope(r: np.ndarray, s: np.ndarray, window: int = 32) -> float:
 
 
 #: Реестр методов сравнения: имя → функция ``(эталон, сигнал) -> float``.
-METRICS: dict[str, "callable"] = {
+METRICS: dict[str, callable] = {
     "corr": metric_pearson,
     "spearman": metric_spearman,
     "cosine": metric_cosine,

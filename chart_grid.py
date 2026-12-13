@@ -366,7 +366,7 @@ class ChartGrid:
 
         # Клиппинг подтверждаем после каждой смены данных/лимитов.
         for ax in self.axes_visible():
-            enforce_clipping(ax, [ln for ln in ax.get_lines()])
+            enforce_clipping(ax, list(ax.get_lines()))
         return violations
 
     @staticmethod

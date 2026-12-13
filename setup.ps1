@@ -1,6 +1,7 @@
 ﻿# ═══ setup.ps1 ══════════════════════════════════════════════════════════
 # ЧТО ДЕЛАЕТ : поднимает окружение с нуля: находит Python, создаёт .venv,
-#              ставит зависимости, проверяет импорты и печатает итог
+#              ставит зависимости (ядро + GUI), проверяет импорты и печатает итог;
+#              интерактив plotly/bokeh/altair — по флагу -Interactive
 # ЗАВИСИТ ОТ : python.org Python 3.10+ (или py-лаунчер)
 # ИСПОЛЬЗУЮТ  : человек, setup.cmd, start.cmd (при отсутствии .venv)
 # ──────────────────────────────────────────────────────────────────────
@@ -9,12 +10,14 @@
 #          powershell -File setup.ps1 -Force          # пересоздать .venv
 #          powershell -File setup.ps1 -SkipDeps       # только создать окружение
 #          powershell -File setup.ps1 -Python C:\Python312\python.exe
+#          powershell -File setup.ps1 -Interactive   # + plotly/bokeh/altair (~90 МБ)
 [CmdletBinding()]
 param(
     [string]$Python = "",
     [switch]$Force,
     [switch]$SkipDeps,
-    [switch]$Quiet
+    [switch]$Quiet,
+    [switch]$Interactive
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,6 +27,7 @@ Set-Location $root
 $venvPath = Join-Path $root ".venv"
 $venvPy = Join-Path $venvPath "Scripts\python.exe"
 $requirements = Join-Path $root "requirements.txt"
+$requirementsInteractive = Join-Path $root "requirements-interactive.txt"
 
 function Say([string]$message, [string]$color = "Gray") {
     if (-not $Quiet) { Write-Host $message -ForegroundColor $color }
@@ -123,10 +127,20 @@ if ($SkipDeps) {
     Say "ставлю зависимости из requirements.txt (первый раз это несколько минут) ..." "Gray"
     & $venvPy -m pip install --disable-pip-version-check -r $requirements
     if ($LASTEXITCODE -ne 0) {
-        Say "полный набор не встал (обычно это PyQt6/wxPython) — ставлю ядро и интерактив" "Yellow"
-        & $venvPy -m pip install --disable-pip-version-check numpy matplotlib psutil loguru plotly bokeh altair
+        Say "полный набор не встал (обычно это PyQt6/wxPython) — ставлю ядро" "Yellow"
+        & $venvPy -m pip install --disable-pip-version-check numpy matplotlib psutil loguru
         if ($LASTEXITCODE -ne 0) { Die "не удалось поставить даже базовые пакеты (проверьте интернет/прокси)" }
-        Say "поставлено без PyQt6/wxPython: python run.py --app tk и --interactive работают" "Yellow"
+        Say "поставлено без PyQt6/wxPython: работают run.py --app tk и отчёты" "Yellow"
+    }
+
+    # Интерактив (plotly/bokeh/altair) — отдельный файл на ~90 МБ и один флаг.
+    if ($Interactive) {
+        if (-not (Test-Path $requirementsInteractive)) { Die "нет requirements-interactive.txt" }
+        Say "ставлю интерактив из requirements-interactive.txt (plotly, bokeh, altair) ..." "Gray"
+        & $venvPy -m pip install --disable-pip-version-check -r $requirementsInteractive
+        if ($LASTEXITCODE -ne 0) {
+            Say "интерактив не встал: графики в браузере будут недоступны, остальное работает" "Yellow"
+        }
     }
 }
 
@@ -165,7 +179,7 @@ Remove-Item $probePath -ErrorAction SilentlyContinue
 Say ""
 Say "── готово ──" "Cyan"
 Say "  python run.py                  лаунчер (Tk)"
-Say "  python run.py --interactive plotly   интерактив в браузере"
+Say "  python run.py --interactive plotly   интерактив в браузере (нужен setup.ps1 -Interactive)"
 Say "  python run.py --reload 10      10 циклов горячей перезагрузки"
 Say "  python tools/smoke_test.py     проверки ядра"
 Say "  start.cmd                      то же, но с автопоиском интерпретатора"

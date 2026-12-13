@@ -35,8 +35,8 @@ import traceback
 # «урезанные» сборки (в т.ч. портативные) идут без Tcl/Tk.
 # Проверяем до переключения бэкенда matplotlib и подсказываем решение.
 try:
-    import tkinter as tk                  # noqa: E402
-    from tkinter import ttk               # noqa: E402
+    import tkinter as tk
+    from tkinter import ttk
 except ModuleNotFoundError as exc:        # pragma: no cover
     raise SystemExit(
         "В этом интерпретаторе нет tkinter (сборка Python без Tcl/Tk).\n"
@@ -52,20 +52,21 @@ import matplotlib
 
 matplotlib.use("TkAgg", force=True)
 
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: E402
-from matplotlib.figure import Figure                              # noqa: E402
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.figure import Figure
 
+import chart_grid
+import chart_live
 import logging_setup
-import theme                                          # noqa: E402
-from cli_options import build_parser                               # noqa: E402
-from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe  # noqa: E402
-from chart_model import ViewPayload                              # noqa: E402
-from session_controller import SessionController, SessionOptions       # noqa: E402
-import chart_grid                                                # noqa: E402
-import chart_live                                                # noqa: E402
-import ui_dpi                                                    # noqa: E402
-from signals import Signal, SignalGroup                     # noqa: E402
-from chart_render import configure_matplotlib                # noqa: E402
+import theme
+import ui_common
+import ui_dpi
+from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe
+from chart_model import ViewPayload
+from chart_render import configure_matplotlib
+from cli_options import build_parser
+from session_controller import SessionController, SessionOptions
+from signals import Signal, SignalGroup
 
 
 class AppSignals(SignalGroup):
@@ -324,19 +325,16 @@ class TkCompareApp(tk.Tk):
         # запрещает именно pack_propagate (grid_propagate здесь не действует).
         side.pack_propagate(False)   # фиксированная ширина панели
 
-        # --- память процесса ------------------------------------------
-        card = self._card(side, theme.SEC_MEM)
-        self._row(card, 0, "RSS процесса", self.var_rss)
-        self._row(card, 1, "Δ с начала", self.var_delta)
-        self._row(card, 2, "Тренд", self.var_slope)
-        self._row(card, 3, "Потоков", self.var_threads)
-
-        # --- системная RAM --------------------------------------------
-        card = self._card(side, theme.SEC_RAM)
-        self._row(card, 0, "Занято / свободно", self.var_ram)
-        bar = ttk.Progressbar(card, maximum=100.0, variable=self.var_ram_pct,
-                              style="TProgressbar")
-        bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(3, 0))
+        # --- телеметрия: строки берём из ui_common, чтобы подписи в трёх
+        # окнах не разъезжались -----------------------------------------
+        for sec in ui_common.TOP_SECTIONS:
+            card = self._card(side, sec.title)
+            for index, (label, key) in enumerate(sec.rows):
+                self._row(card, index, label, getattr(self, f"var_{key}"))
+            if sec.bar:
+                ttk.Progressbar(card, maximum=100.0, variable=self.var_ram_pct,
+                                style="TProgressbar").grid(
+                    row=len(sec.rows), column=0, columnspan=2, sticky="ew", pady=(3, 0))
 
         # --- график ----------------------------------------------------
         card = self._card(side, theme.SEC_GRAPH)
@@ -361,7 +359,7 @@ class TkCompareApp(tk.Tk):
         ttk.Label(card, text="Скорость", style="CardHint.TLabel").grid(
             row=3, column=0, sticky="w", pady=(6, 0))
         speed = ttk.Combobox(card, textvariable=self.var_speed, state="readonly", width=8,
-                             values=["60 мс", "100 мс", "200 мс", "350 мс", "500 мс", "1000 мс"])
+                             values=list(ui_common.SPEED_CHOICES))
         speed.grid(row=3, column=1, sticky="e", pady=(6, 0))
         speed.bind("<<ComboboxSelected>>", lambda _e: self._on_speed_changed())
 
@@ -412,12 +410,10 @@ class TkCompareApp(tk.Tk):
             row=1, column=0, columnspan=3, sticky="w", pady=(5, 0))
 
         # --- сессия ----------------------------------------------------
-        card = self._card(side, theme.SEC_SESSION)
-        self._row(card, 0, "Время работы", self.var_uptime)
-        self._row(card, 1, "Перерисовок", self.var_renders)
-        self._row(card, 2, "Последний кадр", self.var_render_ms)
-        self._row(card, 3, "Нарушений клипа", self.var_clip)
-        self._row(card, 4, "Экран", self.var_screen)
+        for sec in ui_common.BOTTOM_SECTIONS:
+            card = self._card(side, sec.title)
+            for index, (label, key) in enumerate(sec.rows):
+                self._row(card, index, label, getattr(self, f"var_{key}"))
 
         ttk.Checkbutton(side, text=theme.CHK_STRESS, variable=self.var_stress,
                         command=lambda: self.signals.stress_changed.emit(self.var_stress.get())

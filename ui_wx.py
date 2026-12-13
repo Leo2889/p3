@@ -31,22 +31,22 @@ import matplotlib
 
 matplotlib.use("WXAgg", force=True)
 
-from matplotlib.backends.backend_wxagg import FigureCanvasWxAgg  # noqa: E402
-from matplotlib.figure import Figure                             # noqa: E402
+import wx
+from matplotlib.backends.backend_wxagg import FigureCanvasWxAgg
+from matplotlib.figure import Figure
+from wx.lib.buttons import GenButton
 
-import wx                                                       # noqa: E402
-from wx.lib.buttons import GenButton                            # noqa: E402
-
+import chart_grid
+import chart_live
 import logging_setup
-import theme                                        # noqa: E402
-from cli_options import build_parser                              # noqa: E402
-from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe  # noqa: E402
-from chart_model import ViewPayload                              # noqa: E402
-from session_controller import SessionController, SessionOptions       # noqa: E402
-import chart_live                                                # noqa: E402
-import ui_dpi                                                    # noqa: E402
-from chart_render import configure_matplotlib                   # noqa: E402
-import chart_grid                                                # noqa: E402
+import theme
+import ui_common
+import ui_dpi
+from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe
+from chart_model import ViewPayload
+from chart_render import configure_matplotlib
+from cli_options import build_parser
+from session_controller import SessionController, SessionOptions
 
 LOG_MAX_CHARS = 60_000   # жёсткий предел журнала диагностики
 
@@ -55,6 +55,30 @@ def _font(size: int = 9, *, bold: bool = False, mono: bool = False) -> wx.Font:
     family = wx.FONTFAMILY_TELETYPE if mono else wx.FONTFAMILY_DEFAULT
     weight = wx.FONTWEIGHT_BOLD if bold else wx.FONTWEIGHT_NORMAL
     return wx.Font(size, family, wx.FONTSTYLE_NORMAL, weight)
+
+
+def _caption(parent: wx.Window, label: str) -> wx.StaticText:
+    """Подпись слева от списка: ширина фиксирована.
+
+    wx считает лучшее место под текст до того, как мы поставим шрифт темы,
+    поэтому «Скорость» и «Искажение» обрезались на последней букве.
+    """
+    lbl = _bg(wx.StaticText(parent, label=label), parent)
+    lbl.SetForegroundColour(theme.MUTED)   # без этого текст чёрный на тёмном
+    lbl.SetFont(_font(8))
+    lbl.SetMinSize((72, -1))
+    return lbl
+
+
+def _bg(widget, parent: wx.Window):
+    """Фон как у родителя: на Windows цвет панели не наследуется.
+
+    StaticText, CheckBox и ComboBox остаются системно светло-серыми, а текст
+    у нас светлый — надписи на них просто пропадают. Поэтому фон ставим
+    каждому контролу руками.
+    """
+    widget.SetBackgroundColour(parent.GetBackgroundColour())
+    return widget
 
 
 class WxCompareFrame(wx.Frame):
@@ -104,7 +128,7 @@ class WxCompareFrame(wx.Frame):
         left.SetBackgroundColour(theme.BG)
         lay = wx.BoxSizer(wx.VERTICAL)
 
-        self.lbl_head = wx.StaticText(left, label="ожидание первого кадра…")
+        self.lbl_head = _bg(wx.StaticText(left, label="ожидание первого кадра…"), left)
         self.lbl_head.SetForegroundColour(theme.FG)
         self.lbl_head.SetFont(_font(9, bold=True))
         lay.Add(self.lbl_head, 0, wx.BOTTOM, 6)
@@ -141,7 +165,7 @@ class WxCompareFrame(wx.Frame):
         lay.Add(self.plot_panel, 1, wx.EXPAND)
 
         # Подпись под графиком: вид, Δ RMS и напоминание про клиппинг.
-        self.lbl_hint = wx.StaticText(left, label=theme.HINT_CLIP)
+        self.lbl_hint = _bg(wx.StaticText(left, label=theme.HINT_CLIP), left)
         self.lbl_hint.SetForegroundColour(theme.MUTED)
         self.lbl_hint.SetFont(_font(8))
         lay.Add(self.lbl_hint, 0, wx.TOP, 6)
@@ -187,62 +211,85 @@ class WxCompareFrame(wx.Frame):
             self._syncing = False
 
     def _build_side_panel(self, parent: wx.Window) -> wx.Window:
-        side = wx.Panel(parent)
+        # Панель прокручивается: содержимого на 848 px, а окно 800 — без
+        # прокрутки последняя карточка обрезалась и журнал схлопывался в ноль.
+        side = wx.ScrolledWindow(parent, style=wx.VSCROLL)
         side.SetBackgroundColour(theme.BG)
         side.SetMinSize((380, -1))
+        side.SetScrollRate(0, 12)
         lay = wx.BoxSizer(wx.VERTICAL)
 
-        block, grid, card = self._card(side, theme.SEC_MEM)
-        self._row(grid, card, 0, "RSS процесса", "rss")
-        self._row(grid, card, 1, "Δ с начала", "delta")
-        self._row(grid, card, 2, "Тренд", "slope")
-        self._row(grid, card, 3, "Потоков", "threads")
-        lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
-
-        block, grid, card = self._card(side, theme.SEC_RAM)
-        self._row(grid, card, 0, "Занято / свободно", "ram")
-        self.gauge = wx.Gauge(card, range=100, size=(-1, 6), style=wx.GA_HORIZONTAL)
-        grid.Add(self.gauge, (1, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
-        lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
+        # Телеметрия: строки и порядок из ui_common, как в Tk и Qt.
+        for sec in ui_common.TOP_SECTIONS:
+            block, grid, card = self._card(side, sec.title)
+            for row, (label, key) in enumerate(sec.rows):
+                self._row(grid, card, row, label, key)
+            if sec.bar:
+                self.gauge = wx.Gauge(card, range=100, size=(-1, 6), style=wx.GA_HORIZONTAL)
+                self.gauge.SetBackgroundColour(theme.PANEL_ALT)
+                grid.Add(self.gauge, (len(sec.rows), 0), (1, 2), wx.EXPAND | wx.TOP, 4)
+            lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
         block, grid, card = self._card(side, theme.SEC_GRAPH)
-        self.combo = wx.ComboBox(card, choices=list(GRAPH_TYPES), style=wx.CB_READONLY)
+        self.combo = _bg(wx.ComboBox(card, choices=list(GRAPH_TYPES), style=wx.CB_READONLY), card)
         self.combo.SetSelection(0)
         grid.Add(self.combo, (0, 0), (1, 2), wx.EXPAND)
-        self.lbl_kind_hint = wx.StaticText(card, label=describe(GRAPH_TYPES[0]))
+        self.lbl_kind_hint = _bg(wx.StaticText(card, label=describe(GRAPH_TYPES[0])), card)
         self.lbl_kind_hint.SetForegroundColour(theme.MUTED)
         self.lbl_kind_hint.SetFont(_font(8))
         grid.Add(self.lbl_kind_hint, (1, 0), (1, 2), wx.TOP, 4)
 
-        # Искажение в процентах: шум накладывается только на новые точки.
-        dist_row = wx.BoxSizer(wx.HORIZONTAL)
-        dist_row.Add(wx.StaticText(card, label="Искажение"), 0,
-                     wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
-        self.cmb_distortion = wx.ComboBox(
-            card, choices=[f"{p}%" for p in DISTORTION_CHOICES], style=wx.CB_READONLY)
-        self.cmb_distortion.SetValue(f"{self.opts.distortion:.0f}%")
-        self.cmb_distortion.Bind(wx.EVT_COMBOBOX, self._on_distortion_changed)
-        dist_row.Add(self.cmb_distortion, 1, wx.EXPAND)
-        grid.Add(dist_row, (2, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
-
         # Вид: три графика сразу или один крупный с полосой разницы.
         view_row = wx.BoxSizer(wx.HORIZONTAL)
-        view_row.Add(wx.StaticText(card, label="Вид"), 0,
+        view_row.Add(_caption(card, "Вид"), 0,
                      wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
-        self.cmb_view = wx.ComboBox(
+        self.cmb_view = _bg(wx.ComboBox(
             card, choices=[chart_grid.label_for(m) for m in chart_grid.MODE_CHOICES],
-            style=wx.CB_READONLY)
+            style=wx.CB_READONLY), card)
         self.cmb_view.SetSelection(0)
         self.cmb_view.Bind(wx.EVT_COMBOBOX, self._on_view_changed)
         view_row.Add(self.cmb_view, 1, wx.EXPAND)
-        grid.Add(view_row, (3, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+        grid.Add(view_row, (2, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        # Скорость появления точек: период таймера авто-перерисовки.
+        speed_row = wx.BoxSizer(wx.HORIZONTAL)
+        speed_row.Add(_caption(card, "Скорость"), 0,
+                      wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.cmb_speed = _bg(wx.ComboBox(card, choices=list(ui_common.SPEED_CHOICES),
+                                        style=wx.CB_READONLY), card)
+        self.cmb_speed.SetValue(f"{self.opts.stress_interval_ms} мс")
+        self.cmb_speed.Bind(wx.EVT_COMBOBOX, self._on_speed_changed)
+        speed_row.Add(self.cmb_speed, 1, wx.EXPAND)
+        grid.Add(speed_row, (3, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        # Искажение в процентах: шум накладывается только на новые точки.
+        dist_row = wx.BoxSizer(wx.HORIZONTAL)
+        dist_row.Add(_caption(card, "Искажение"), 0,
+                     wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.cmb_distortion = _bg(wx.ComboBox(
+            card, choices=[f"{p}%" for p in DISTORTION_CHOICES], style=wx.CB_READONLY), card)
+        self.cmb_distortion.SetValue(f"{self.opts.distortion:.0f}%")
+        self.cmb_distortion.Bind(wx.EVT_COMBOBOX, self._on_distortion_changed)
+        dist_row.Add(self.cmb_distortion, 1, wx.EXPAND)
+        grid.Add(dist_row, (4, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        self.chk_follow = _bg(wx.CheckBox(card, label="Следить за графиком"), card)
+        self.chk_follow.SetValue(True)
+        self.chk_follow.SetForegroundColour(theme.FG)
+        self.chk_follow.Bind(wx.EVT_CHECKBOX, self._on_follow_toggled)
+        grid.Add(self.chk_follow, (5, 0), (1, 2), wx.TOP, 6)
+
+        # Пауза: таймер кадров встаёт, окно остаётся живым для просмотра.
+        self.btn_pause = self._button(card, "Пауза")
+        self.btn_pause.Bind(wx.EVT_BUTTON, self._on_pause)
+        grid.Add(self.btn_pause, (6, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
 
         self.btn_show = self._button(card, theme.BTN_SHOW, accent=True)
-        grid.Add(self.btn_show, (4, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+        grid.Add(self.btn_show, (7, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
 
         self.btn_live = self._button(card, theme.BTN_LIVE)
         self.btn_live.Bind(wx.EVT_BUTTON, self._on_live_browser)
-        grid.Add(self.btn_live, (5, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
+        grid.Add(self.btn_live, (8, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
         lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
         block, grid, card = self._card(side, theme.SEC_ZOOM)
@@ -253,46 +300,22 @@ class WxCompareFrame(wx.Frame):
             grid.Add(btn, (0, i), (1, 1), wx.EXPAND)
             if i:                       # колонка 0 уже сделана растягиваемой в _card
                 grid.AddGrowableCol(i, 1)
-        self.lbl_zoom = wx.StaticText(card, label="Масштаб 1× · весь ряд")
+        self.lbl_zoom = _bg(wx.StaticText(card, label="Масштаб 1× · весь ряд"), card)
         self.lbl_zoom.SetForegroundColour(theme.MUTED)
         self.lbl_zoom.SetFont(_font(8))
         grid.Add(self.lbl_zoom, (1, 0), (1, 3), wx.TOP, 5)
         lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
-        block, grid, card = self._card(side, theme.SEC_SESSION)
-        self._row(grid, card, 0, "Время работы", "uptime")
-        self._row(grid, card, 1, "Перерисовок", "renders")
-        self._row(grid, card, 2, "Последний кадр", "render_ms")
-        self._row(grid, card, 3, "Нарушений клипа", "clip")
-        self._row(grid, card, 4, "Экран", "screen")
-        lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
+        for sec in ui_common.BOTTOM_SECTIONS:
+            block, grid, card = self._card(side, sec.title)
+            for row, (label, key) in enumerate(sec.rows):
+                self._row(grid, card, row, label, key)
+            lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
-        self.chk_stress = wx.CheckBox(side, label=theme.CHK_STRESS)
+        self.chk_stress = _bg(wx.CheckBox(side, label=theme.CHK_STRESS), side)
         self.chk_stress.SetValue(self._stress_on)
         self.chk_stress.SetForegroundColour(theme.FG)
         lay.Add(self.chk_stress, 0, wx.BOTTOM, 4)
-
-        # Скорость появления точек: период таймера авто-перерисовки.
-        speed_row = wx.BoxSizer(wx.HORIZONTAL)
-        speed_row.Add(wx.StaticText(side, label="Скорость"), 0,
-                      wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
-        self.cmb_speed = wx.ComboBox(side, choices=["60 мс", "100 мс", "200 мс", "350 мс", "500 мс", "1000 мс"],
-                                     style=wx.CB_READONLY)
-        self.cmb_speed.SetValue(f"{self.opts.stress_interval_ms} мс")
-        self.cmb_speed.Bind(wx.EVT_COMBOBOX, self._on_speed_changed)
-        speed_row.Add(self.cmb_speed, 1, wx.EXPAND)
-        lay.Add(speed_row, 0, wx.EXPAND | wx.BOTTOM, 4)
-
-        self.chk_follow = wx.CheckBox(side, label="Следить за графиком")
-        self.chk_follow.SetValue(True)
-        self.chk_follow.SetForegroundColour(theme.FG)
-        self.chk_follow.Bind(wx.EVT_CHECKBOX, self._on_follow_toggled)
-        lay.Add(self.chk_follow, 0, wx.BOTTOM, 4)
-
-        # Пауза: таймер кадров встаёт, окно остаётся живым для просмотра.
-        self.btn_pause = wx.Button(side, label="Пауза")
-        self.btn_pause.Bind(wx.EVT_BUTTON, self._on_pause)
-        lay.Add(self.btn_pause, 0, wx.EXPAND | wx.BOTTOM, 4)
 
         self.btn_report = self._button(side, theme.BTN_REPORT)
         lay.Add(self.btn_report, 0, wx.EXPAND | wx.BOTTOM, 4)
@@ -300,7 +323,7 @@ class WxCompareFrame(wx.Frame):
         self.btn_logs = self._button(side, theme.BTN_LOGS)
         lay.Add(self.btn_logs, 0, wx.EXPAND | wx.BOTTOM, 10)
 
-        sec = wx.StaticText(side, label=theme.SEC_DIAG)
+        sec = _bg(wx.StaticText(side, label=theme.SEC_DIAG), side)
         sec.SetForegroundColour(theme.ACCENT)
         sec.SetFont(_font(8, bold=True))
         lay.Add(sec, 0, wx.BOTTOM, 4)
@@ -314,6 +337,14 @@ class WxCompareFrame(wx.Frame):
         lay.Add(self.txt, 1, wx.EXPAND)
 
         side.SetSizer(lay)
+        # Карточки получили строки уже после _card(), поэтому «подогнать по
+        # содержимому» можно только сейчас: иначе панель выше клиентской
+        # области, и wx молча обрезает последнюю карточку.
+        for block in side.GetChildren():
+            if isinstance(block, wx.Panel):
+                block.Fit()
+        lay.Layout()
+        side.FitInside()
         self._side = side
         return side
 
@@ -332,7 +363,7 @@ class WxCompareFrame(wx.Frame):
         block.SetBackgroundColour(theme.BG)
         v = wx.BoxSizer(wx.VERTICAL)
 
-        lbl = wx.StaticText(block, label=title)
+        lbl = _bg(wx.StaticText(block, label=title), block)
         lbl.SetForegroundColour(theme.ACCENT)
         lbl.SetFont(_font(8, bold=True))
         v.Add(lbl, 0, wx.BOTTOM, 3)
@@ -351,10 +382,10 @@ class WxCompareFrame(wx.Frame):
 
     def _row(self, grid: wx.GridBagSizer, card: wx.Window, row: int,
              label: str, key: str) -> None:
-        lbl = wx.StaticText(card, label=label)
+        lbl = _bg(wx.StaticText(card, label=label), card)
         lbl.SetForegroundColour(theme.MUTED)
         lbl.SetFont(_font(8))
-        val = wx.StaticText(card, label="—", style=wx.ALIGN_RIGHT)
+        val = _bg(wx.StaticText(card, label="—", style=wx.ALIGN_RIGHT), card)
         val.SetForegroundColour(theme.FG)
         val.SetFont(_font(10, bold=True, mono=True))
         # Фиксированная ширина: StaticText не пересчитывает размер при
