@@ -64,15 +64,15 @@ MODE_HINTS: dict[str, str] = {
 #: Подобраны так, чтобы подписи делений и заголовки не наезжали друг на друга,
 #: а под каждым графиком оставалась полоса прокрутки (``*_S``).
 RECT_DIST: tuple[float, float, float, float] = (0.070, 0.585, 0.916, 0.335)
-RECT_DIST_S: tuple[float, float, float, float] = (0.070, 0.540, 0.916, 0.022)
+RECT_DIST_S: tuple[float, float, float, float] = (0.070, 0.553, 0.916, 0.012)
 RECT_ORIG: tuple[float, float, float, float] = (0.070, 0.135, 0.440, 0.315)
-RECT_ORIG_S: tuple[float, float, float, float] = (0.070, 0.090, 0.440, 0.022)
+RECT_ORIG_S: tuple[float, float, float, float] = (0.070, 0.083, 0.440, 0.012)
 RECT_OVER: tuple[float, float, float, float] = (0.545, 0.135, 0.441, 0.315)
-RECT_OVER_S: tuple[float, float, float, float] = (0.545, 0.090, 0.441, 0.022)
+RECT_OVER_S: tuple[float, float, float, float] = (0.545, 0.083, 0.441, 0.012)
 RECT_MAIN: tuple[float, float, float, float] = (0.070, 0.400, 0.916, 0.520)
-RECT_MAIN_S: tuple[float, float, float, float] = (0.070, 0.355, 0.916, 0.022)
+RECT_MAIN_S: tuple[float, float, float, float] = (0.070, 0.370, 0.916, 0.012)
 RECT_DIFF: tuple[float, float, float, float] = (0.070, 0.175, 0.916, 0.145)
-RECT_DIFF_S: tuple[float, float, float, float] = (0.070, 0.130, 0.916, 0.022)
+RECT_DIFF_S: tuple[float, float, float, float] = (0.070, 0.123, 0.916, 0.012)
 
 #: Минимальная ширина ручки прокрутки в долях окна — иначе на сильном зуме
 #: её невозможно ухватить мышью.
@@ -126,9 +126,12 @@ class _Strip:
 
     def __init__(self, ax) -> None:
         self.ax = ax
+        # Ручка — тонкая пилюля внутри жёлоба. Раньше это был прямоугольник
+        # во всю высоту полосы с обводкой: на тёмном фоне он читался как
+        # синяя «заплатка» под графиком, а не как полоса прокрутки.
         self.handle = Rectangle(
-            (0.0, 0.0), 1.0, 1.0, facecolor=theme.DIST, alpha=0.45,
-            edgecolor=theme.BORDER, linewidth=0.6,
+            (0.0, 0.18), 1.0, 0.64, facecolor=theme.DIST, alpha=0.75,
+            edgecolor="none", linewidth=0.0,
             transform=ax.transAxes, clip_on=True, zorder=3,
         )
         ax.add_patch(self.handle)
@@ -162,6 +165,9 @@ class ChartGrid:
         (self.line_over_orig,) = self._line(self.ax_over, theme.ORIG, LW_SMALL, "оригинал")
         (self.line_over_dist,) = self._line(
             self.ax_over, theme.DIST, LW_SMALL, "искажение", zorder=4)
+        # Полупрозрачная линия: при нулевом искажении ряды совпадают, и без
+        # прозрачности оригинал был бы полностью скрыт — «наложения» не видно.
+        self.line_over_dist.set_alpha(0.85)
         self.ax_over.legend(loc="upper right", fontsize=6.5, frameon=False,
                             labelcolor=theme.MUTED, ncols=2, handlelength=1.4,
                             borderaxespad=0.2)
@@ -200,10 +206,31 @@ class ChartGrid:
     def _axes(self, rect, title: str):
         """Ось с единым оформлением. Создаётся один раз — на всю сессию."""
         ax = self.fig.add_axes(rect)
-        style_axes(ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED, title=title)
-        ax.tick_params(labelsize=7)
-        ax.title.set_fontsize(8)
+        # Заголовок ставит только _title(): у set_title три независимых места
+        # (left/center/right), и заголовок из стиля оставался под левым —
+        # на кадре они наезжали друг на друга.
+        style_axes(ax, bg=theme.PLOT_BG, grid=theme.GRID, fg=theme.MUTED, title="")
+        # Сетка только горизонтальная: вертикальные линии спорили с частыми
+        # колебаниями ряда и превращали график в клетку.
+        ax.grid(False)
+        ax.grid(True, axis="y", color=theme.GRID, linewidth=0.5, alpha=0.55)
+        ax.tick_params(labelsize=7, length=2.5, pad=2)
+        # «X» и «Y» под каждым из трёх графиков — лишний текст: что по осям,
+        # и так видно, а место они занимают у всех трёх панелей.
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        ax.set_title(title, loc="left", color=theme.MUTED, fontsize=8, pad=6)
+        # Верхняя и правая рамки не несут информации — убираем.
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
         return ax
+
+    @staticmethod
+    def _title(ax, text: str) -> None:
+        """Заголовок графика. ``set_title`` в кадре сбрасывает вид, если не
+        повторить оформление: поэтому все заголовки ставятся только здесь."""
+        ax.set_title("", loc="center")          # центр гасим: он из шаблона
+        ax.set_title(text, loc="left", color=theme.MUTED, fontsize=8, pad=6)
 
     def _strip(self, rect):
         """Ось-полоса: пустая рамка толщиной с волосок, без делений."""
@@ -216,7 +243,7 @@ class ChartGrid:
         ax.set_axis_off()
         ax.add_patch(Rectangle(
             (0.0, 0.0), 1.0, 1.0, transform=ax.transAxes,
-            facecolor=theme.PLOT_BG, edgecolor=theme.BORDER, linewidth=0.6,
+            facecolor=theme.PANEL_ALT, edgecolor="none", linewidth=0.0,
             zorder=1, clip_on=True,
         ))
         return ax
@@ -248,6 +275,11 @@ class ChartGrid:
         # Полоса прокрутки видна ровно тогда, когда виден её график.
         for graph, strip in self._strips.items():
             strip.ax.set_visible(graph.get_visible())
+        # Те же числа X под каждым из трёх графиков — лишний шум: подписи
+        # остаются только у нижнего ряда, шкала у всех общая.
+        bottom = ({self.ax_orig, self.ax_over} if three else {self.ax_diff})
+        for ax in (self.ax_dist, self.ax_orig, self.ax_over, self.ax_main, self.ax_diff):
+            ax.tick_params(labelbottom=ax in bottom)
         return self.mode
 
     def toggle_mode(self) -> str:
@@ -335,33 +367,33 @@ class ChartGrid:
         if self.mode == MODE_THREE:
             self.line_dist.set_data(x, y)
             self._limits(self.ax_dist, xlim, ylim)
-            self.ax_dist.set_title(f"{kind} · искажение · {tail}")
+            self._title(self.ax_dist, f"{kind} · искажение · {tail}")
             violations += check_bounds(xlim, ylim, x, y)
 
             self.line_orig.set_data(x, clean)
             self._limits(self.ax_orig, xlim, ylim)
-            self.ax_orig.set_title(f"{kind} · оригинал · {tail}")
+            self._title(self.ax_orig, f"{kind} · оригинал · {tail}")
             violations += check_bounds(xlim, ylim, x, clean)
 
             self.line_over_orig.set_data(x, clean)
             self.line_over_dist.set_data(x, y)
             self._limits(self.ax_over, xlim, ylim)
-            self.ax_over.set_title(f"наложение · Δ RMS {_fmt(rms)} · пик {_fmt(peak)}")
+            self._title(self.ax_over, f"наложение · Δ RMS {_fmt(rms)} · пик {_fmt(peak)}")
             violations += check_bounds(xlim, ylim, x, clean)
             violations += check_bounds(xlim, ylim, x, y)
         else:
             self.line_main_orig.set_data(x, clean)
             self.line_main_dist.set_data(x, y)
             self._limits(self.ax_main, xlim, ylim)
-            self.ax_main.set_title(
-                f"{kind} · оригинал и искажение · {tail} · Δ RMS {_fmt(rms)}")
+            self._title(self.ax_main,
+                        f"{kind} · оригинал и искажение · {tail} · Δ RMS {_fmt(rms)}")
             violations += check_bounds(xlim, ylim, x, clean)
             violations += check_bounds(xlim, ylim, x, y)
 
             lo, hi = _diff_limits(diff, ylim[1] - ylim[0])
             self.line_diff.set_data(x, diff)
             self._limits(self.ax_diff, xlim, (lo, hi))
-            self.ax_diff.set_title(f"разница «искажение − оригинал» · Δ RMS {_fmt(rms)}")
+            self._title(self.ax_diff, f"разница «искажение − оригинал» · Δ RMS {_fmt(rms)}")
             violations += check_bounds(xlim, (lo, hi), x, diff)
 
         # Клиппинг подтверждаем после каждой смены данных/лимитов.

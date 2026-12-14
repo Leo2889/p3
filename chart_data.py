@@ -193,7 +193,7 @@ class GrowingSeries:
         self.max_factor = max(1, int(max_factor))
         self.capacity = self.n0 * self.max_factor
         self.rng = rng or np.random.default_rng()
-        # Искажение в процентах: применяется к новым точкам, историю не трогает.
+        # Искажение в процентах: относится ко всему видимому ряду сразу.
         self.distortion = max(0.0, float(distortion))
 
         self.x = np.empty(self.capacity, dtype=np.float64)
@@ -201,6 +201,11 @@ class GrowingSeries:
         self.y = np.empty(self.capacity, dtype=np.float64)
         #: Чистый ряд без шума — эталон для наложения и разницы.
         self.clean = np.empty(self.capacity, dtype=np.float64)
+        #: Единичный шум (N(0,1)) на каждую точку. Хранится отдельно, чтобы
+        #: искажение можно было менять для всего ряда, а не «дописывать» шум:
+        #: y = clean + σ · noise. При 0 % шум вычитается полностью, и разница
+        #: на третьем графике — ровные нули, а не остатки прежнего шума.
+        self.noise = np.empty(self.capacity, dtype=np.float64)
         self.size = 0
         self.dx = (X_MAX - X_MIN) / (self.n0 - 1)
 
@@ -221,7 +226,8 @@ class GrowingSeries:
         x, clean = generate(self.kind, self.n0, self.rng, 0.0)
         self.x[: self.n0] = x
         self.clean[: self.n0] = clean
-        self.y[: self.n0] = add_distortion(clean, self.distortion, self.rng)
+        self.noise[: self.n0] = self.rng.standard_normal(self.n0)
+        self._remix(0, self.n0)
         self.size = self.n0
         self._last_y = float(clean[-1])
         self._phase = self._phase_at(self.size - 1)
@@ -274,14 +280,35 @@ class GrowingSeries:
         # Искажение накладывается только на новый участок: то, что уже
         # нарисовано, остаётся ровно таким, каким было.
         self.clean[i0 : i0 + step] = block
-        self.y[i0 : i0 + step] = add_distortion(block, self.distortion, self.rng)
+        self.noise[i0 : i0 + step] = self.rng.standard_normal(step)
+        self._remix(i0, i0 + step)
 
         self.size = i0 + step
         return step
 
+    def _remix(self, i0: int, i1: int) -> None:
+        """Пересобирает участок: ``y = clean + σ · noise``.
+
+        Один и тот же шум масштабируется процентом, поэтому ряд ведёт себя
+        предсказуемо: 0 % — чистая копия оригинала, 20 % — ровно пятая часть
+        амплитуды, 200 % — вдвое больше.
+        """
+        sigma = distortion_sigma(self.distortion)
+        if sigma <= 0.0:
+            self.y[i0:i1] = self.clean[i0:i1]
+        else:
+            self.y[i0:i1] = self.clean[i0:i1] + sigma * self.noise[i0:i1]
+
     def set_distortion(self, percent: float) -> float:
-        """Меняет искажение для новых точек. Возвращает применённое значение."""
+        """Меняет искажение для всего ряда. Возвращает применённое значение.
+
+        Раньше шум добавлялся только новым точкам, и после выбора «0 %» старый
+        шум оставался на экране — выглядело так, будто искажение не убирается.
+        Теперь пересобирается весь заполненный буфер: 0 % — и наложение
+        совпадает с оригиналом точка в точку, а разница равна нулю.
+        """
         self.distortion = max(0.0, min(200.0, float(percent)))
+        self._remix(0, self.size)
         return self.distortion
 
     def roll(self, drop: int) -> int:

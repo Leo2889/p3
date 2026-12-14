@@ -49,13 +49,29 @@ def _rect(hwnd: int) -> tuple[int, int, int, int]:
     return box.left, box.top, box.right, box.bottom
 
 
+def _raise_window(hwnd: int) -> None:
+    """Поднять окно поверх остальных перед снимком.
+
+    ``SetForegroundWindow`` из фонового процесса Windows игнорирует, если
+    пользователь только что работал в другом окне — и тогда в кадр попадало
+    чужое окно вместо графика. Поэтому сначала временно ставим окно topmost.
+    """
+    user32 = ctypes.windll.user32
+    flags = 0x0001 | 0x0002 | 0x0040          # NOSIZE | NOMOVE | SHOWWINDOW
+    user32.ShowWindow(hwnd, 9)                # SW_RESTORE
+    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)   # HWND_TOPMOST
+    user32.SetForegroundWindow(hwnd)
+    time.sleep(0.2)
+    user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)   # HWND_NOTOPMOST
+
+
 def snap(hwnd: int, name: str, whole_window: Image.Image | None = None) -> Path:
     """Снимок окна: либо готовый кадр (Qt grab), либо с экрана по координатам."""
     OUT.mkdir(parents=True, exist_ok=True)
     if whole_window is not None:
         image = whole_window
     else:
-        ctypes.windll.user32.SetForegroundWindow(hwnd)
+        _raise_window(hwnd)
         time.sleep(0.25)
         image = ImageGrab.grab(bbox=_rect(hwnd), all_screens=True)
 
@@ -151,7 +167,9 @@ def shot_wx() -> None:
 
     app = wx.App(False)
     win = ui_wx.WxCompareFrame(ui_wx.make_options(_args()))
-    win.SetSize((1280, 800))
+    # Чуть выше остальных: в wx сайдбар прокручивается (848 px контента), и на
+    # 800 px последняя карточка обрезалась — в кадре это читалось как баг вёрстки.
+    win.SetSize((1280, 900))
     win.Show()
     _pump(app.Yield, WARMUP)
     win._on_zoom_in()

@@ -109,23 +109,35 @@ def test_distortion_matches_percent() -> str:
     return "5/20/50 % совпадают с заявленными процентами"
 
 
-def test_distortion_keeps_history() -> str:
-    """Смена искажения не переписывает уже нарисованные точки."""
+def test_distortion_covers_whole_row() -> str:
+    """Искажение относится ко всему ряду: 0 % — ровно оригинал, процент — масштаб шума.
+
+    Раньше шум дописывался только новым точкам, и после выбора «0 %» старый
+    шум оставался в кадре: выглядело так, будто искажение не убирается.
+    """
     model = PlotModel(n_points=512, distortion=0)
     model.generate("Sine")
-    before = np.array(model.payload().y, copy=True)
 
     model.set_distortion(50)
     model.advance(0.1)
+    rms50, _ = model.payload().diff_stats()
 
-    after = model.payload().y
-    assert after.size > before.size, "новых точек не добавилось"
-    assert np.array_equal(after[: before.size], before), (
-        "история изменилась — искажение переписало старые точки"
-    )
-    tail = after[before.size :]
-    assert float(np.std(tail)) > 0.2, "новые точки без шума — искажение не применилось"
-    return f"история цела, хвост шумный (std {np.std(tail):.2f})"
+    model.set_distortion(0)
+    payload = model.payload()
+    buf_y = model.series.y[: model.series.size]
+    buf_clean = model.series.clean[: model.series.size]
+    assert np.array_equal(buf_y, buf_clean), "при 0 % в кадре остался шум"
+    assert np.array_equal(payload.y, payload.clean()), "кадр при 0 % не совпал с оригиналом"
+    rms0, peak0 = payload.diff_stats()
+    assert rms0 == 0.0 and peak0 == 0.0, f"разница при 0 % не нулевая: {rms0}, {peak0}"
+
+    # Шум один и тот же, процент только масштабирует его.
+    model.set_distortion(25)
+    noise25 = model.series.y[: model.series.size] - buf_clean
+    model.set_distortion(50)
+    noise50 = model.series.y[: model.series.size] - buf_clean
+    assert np.allclose(noise50, 2.0 * noise25, atol=1e-9), "шум не масштабируется процентом"
+    return f"0 % → ровные нули, 50 % → RMS {rms50:.2f}, шум линеен по проценту"
 
 
 def test_distortion_extends_range() -> str:
@@ -396,7 +408,7 @@ def main() -> int:
     check("Sine это синус", test_sine_is_sine)
     check("Sine без разрыва", test_sine_continuation)
     check("искажение = проценты", test_distortion_matches_percent)
-    check("история не переписана", test_distortion_keeps_history)
+    check("искажение на весь ряд", test_distortion_covers_whole_row)
     check("искажение расширяет Y", test_distortion_extends_range)
     check("три графика: режимы", test_grid_modes)
     check("три графика: без новых объектов", test_grid_reuses_artists)
