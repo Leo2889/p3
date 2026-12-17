@@ -125,6 +125,14 @@ if not all(r[2] for r in rows):
     raise SystemExit(1)
 PY
 
+# Речь: pyttsx3 необязателен — без него окно живёт, просто кнопка TTS
+# отвечает подсказкой в журнале (та же логика, что у plotly).
+if "$VENV_PY" -c 'import pyttsx3' 2>/dev/null; then
+  ok "pyttsx3 доступен (озвучка работает)"
+else
+  warn "pyttsx3 нет: кнопка озвучки будет недоступна (ставится из requirements.txt)"
+fi
+
 # tkinter есть не всегда: без него GUI-окна не запустятся, но CLI работает
 if "$VENV_PY" -c 'import tkinter' 2>/dev/null; then
   ok "tkinter доступен"

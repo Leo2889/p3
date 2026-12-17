@@ -62,6 +62,8 @@ class ViewPayload:
     zoom_steps: int
     distortion: float = 0.0
     y_clean: np.ndarray | None = None
+    #: Искажение повторяет громкость сказанной фразы (контур речи включён).
+    voice: bool = False
 
     @property
     def zoom_label(self) -> str:
@@ -69,7 +71,8 @@ class ViewPayload:
 
     @property
     def distortion_label(self) -> str:
-        return f"искажение {self.distortion:.0f}%"
+        tail = " по речи" if self.voice else ""
+        return f"искажение {self.distortion:.0f}%{tail}"
 
     def clean(self) -> np.ndarray:
         """Чистый сигнал; если кадр его не несёт — сам сигнал (нулевой шум)."""
@@ -201,7 +204,8 @@ class PlotModel:
 
         Уже нарисованные точки остаются такими, какими были: шум появляется
         на новых. Это видно на графике — линия меняет «толщину» с этого места,
-        и сразу понятно, откуда началось ухудшение сигнала.
+        и сразу понятно, откуда началось ухудшение сигнала. Ноль — отдельный
+        случай: он снимает уже записанный шум целиком.
         """
         self.distortion = self.series.set_distortion(percent)
         # Диапазон по Y расширяем под новый размах шума, но не сужаем:
@@ -209,6 +213,16 @@ class PlotModel:
         self.y_domain = self._merge_domain(
             self.y_domain, data_mod.expected_range(self.kind, self.distortion)
         )
+        return self._emit_view()
+
+    def set_voice_envelope(self, envelope) -> ViewPayload:
+        """Отдаёт форме искажения контур громкости сказанной фразы.
+
+        Процент не трогаем: речь лишь решает, где шум будет полным, а где
+        почти нулевым. Контур действует вперёд, на записываемый хвост, —
+        записанное не переписывается. ``None`` — дальше шум ровный.
+        """
+        self.series.set_voice_envelope(envelope)
         return self._emit_view()
 
     def advance(self, fraction: float = data_mod.GROWTH_STEP) -> ViewPayload | None:
@@ -416,6 +430,7 @@ class PlotModel:
             zoom_steps=self.zoom_steps,
             distortion=self.distortion,
             y_clean=cv,
+            voice=self.series.envelope is not None,
         )
 
     def _emit_view(self) -> ViewPayload:

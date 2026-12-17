@@ -44,6 +44,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
@@ -59,6 +60,7 @@ import chart_grid
 import chart_live
 import logging_setup
 import theme
+import tts_engine
 import ui_common
 import ui_dpi
 from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe
@@ -86,6 +88,11 @@ QPushButton#accent {{
     border: none; padding: 7px;
 }}
 QPushButton#accent:hover {{ background: #74bcff; }}
+QLineEdit {{
+    background: {theme.PLOT_BG}; color: {theme.FG};
+    border: 1px solid {theme.BORDER}; border-radius: 4px; padding: 4px 6px;
+    selection-background-color: #2f6fb3;
+}}
 QComboBox {{
     background: {theme.PANEL_ALT}; color: {theme.FG};
     border: 1px solid {theme.BORDER}; border-radius: 4px; padding: 4px 6px;
@@ -165,6 +172,8 @@ class QtCompareWindow(QMainWindow):
         self.opts = opts
         self.ctrl = SessionController(opts)
         self.bridge = Bridge()
+        # Речь: свой поток и очередь, GUI его не ждёт.
+        self.speech = tts_engine.Speech()
 
         self._closing = False
         self._stress_on = bool(opts.auto_stress)
@@ -382,6 +391,46 @@ class QtCompareWindow(QMainWindow):
         self.lbl_zoom = _named(QLabel("Масштаб 1× · весь ряд"), "hint")
         grid.addWidget(self.lbl_zoom, 1, 0, 1, 3)
 
+        # --- речь (TTS): подписи из ui_common, как у остальных карточек --
+        sec = ui_common.TTS_SECTION
+        _body, grid = self._card(lay, sec.title)
+        for row, (label, key) in enumerate(sec.rows):
+            self._row(grid, row, label, key)
+        base = len(sec.rows)
+
+        # Способ вывода голоса: главное — выбор способа, текст вторичен.
+        grid.addWidget(QLabel(theme.TTS_ROW_ENGINE), base, 0)
+        self.cmb_tts_engine = QComboBox()
+        self.cmb_tts_engine.addItems([tts_engine.ENGINE_LABELS[e] for e in tts_engine.ENGINES])
+        self.cmb_tts_engine.currentTextChanged.connect(self._on_tts_engine)
+        grid.addWidget(self.cmb_tts_engine, base, 1)
+
+        grid.addWidget(QLabel(theme.TTS_ROW_PLAYBACK), base + 1, 0)
+        self.cmb_tts_play = QComboBox()
+        self.cmb_tts_play.addItems([tts_engine.PLAYBACK_LABELS[p] for p in tts_engine.PLAYBACKS])
+        self.cmb_tts_play.currentTextChanged.connect(self._on_tts_play)
+        grid.addWidget(self.cmb_tts_play, base + 1, 1)
+
+        self.edit_tts = QLineEdit(ui_common.TTS_DEFAULT)
+        self.edit_tts.setPlaceholderText(ui_common.TTS_DEFAULT)
+        self.edit_tts.returnPressed.connect(self._on_speak)
+        grid.addWidget(self.edit_tts, base + 2, 0, 1, 2)
+
+        self.btn_tts = QPushButton(ui_common.TTS_BUTTON)
+        self.btn_tts.clicked.connect(self._on_speak)
+        grid.addWidget(self.btn_tts, base + 3, 0, 1, 2)
+
+        grid.addWidget(_named(QLabel(ui_common.TTS_HINT), "hint"), base + 4, 0, 1, 2)
+
+        self.chk_tts_events = QCheckBox(theme.CHK_TTS_EVENTS)
+        self.chk_tts_events.toggled.connect(self._on_tts_events)
+        grid.addWidget(self.chk_tts_events, base + 5, 0, 1, 2)
+
+        # Речь → график: громкость фразы становится формой искажения.
+        self.chk_tts_voice = QCheckBox(ui_common.TTS_VOICE)
+        self.chk_tts_voice.toggled.connect(self._on_tts_voice)
+        grid.addWidget(self.chk_tts_voice, base + 6, 0, 1, 2)
+
         # --- итоги сессии ------------------------------------------------
         for sec in ui_common.BOTTOM_SECTIONS:
             _body, grid = self._card(lay, sec.title)
@@ -472,6 +521,7 @@ class QtCompareWindow(QMainWindow):
     def _on_kind_changed(self, kind: str) -> None:
         self.lbl_kind_hint.setText(describe(kind))
         self.ctrl.show_graph(kind)
+        self._speak_event(tts_engine.kind_phrase(kind))
 
     def _wheel_zoom(self, direction: int) -> None:
         if direction > 0:
@@ -499,6 +549,67 @@ class QtCompareWindow(QMainWindow):
         self.btn_pause.setText("Продолжить" if self._paused else "Пауза")
         self._log("INFO", "Пауза: поток точек остановлен" if self._paused
                   else "Продолжаем: новые точки пошли")
+        if self._paused:
+            self._speak_event(tts_engine.diff_phrase(getattr(self, "_last_payload", None)))
+
+    # --------------------------------------------------------------- речь
+    @pyqtSlot()
+    def _on_speak(self) -> None:
+        """Кнопка и Enter: фраза уходит в очередь, окно не замирает."""
+        self.speech.say(self.edit_tts.text())
+        self._drain_tts()
+
+    @pyqtSlot(str)
+    def _on_tts_engine(self, label: str) -> None:
+        """Способ синтеза: переключение на лету, следующая фраза — новым."""
+        self.speech.set_engine(tts_engine.engine_for_label(label))
+        self._drain_tts()
+
+    @pyqtSlot(str)
+    def _on_tts_play(self, label: str) -> None:
+        """Путь вывода готового файла: winsound, MCI или SoundPlayer."""
+        self.speech.set_playback(tts_engine.playback_for_label(label))
+        self._drain_tts()
+
+    @pyqtSlot(bool)
+    def _on_tts_events(self, enabled: bool) -> None:
+        self._log("INFO", theme.TTS_EVENTS_ON if enabled else theme.TTS_EVENTS_OFF)
+
+    @pyqtSlot(bool)
+    def _on_tts_voice(self, enabled: bool) -> None:
+        """Галочка «искажение по речи»: включить/выключить контур фразы."""
+        envelope = self.speech.envelope if enabled else None
+        self.ctrl.set_voice_envelope(envelope)   # view → render_request → кадр
+        if enabled and envelope is None:
+            self._log("INFO", theme.TTS_VOICE_WAIT)
+        elif enabled and self.ctrl.model.distortion <= 0.0:
+            self._log("WARN", theme.TTS_VOICE_ZERO)
+        else:
+            self._log("INFO", theme.TTS_VOICE_ON if enabled else theme.TTS_VOICE_OFF)
+
+    def _apply_voice(self) -> None:
+        """Новая фраза → её контур громкости становится шумом на графике."""
+        envelope = self.speech.pop_envelope()
+        if envelope is None or not self.chk_tts_voice.isChecked():
+            return
+        self.ctrl.set_voice_envelope(envelope)   # контур → шум → кадр
+
+    def _speak_event(self, phrase: str) -> None:
+        """Озвучка события — только если флажок включён."""
+        if not self.chk_tts_events.isChecked():
+            return
+        self.speech.say(phrase)
+        self._drain_tts()
+
+    def _drain_tts(self) -> None:
+        """События движка в журнал + строка состояния. Только GUI-поток."""
+        if getattr(self, "_closing", False):
+            return
+        for level, message in self.speech.pop_events():
+            self._log(level, message)
+        self._apply_voice()
+        self._labels["tts"].setText(theme.TTS_SPEAKING if self.speech.is_speaking
+                                    else tts_engine.status_text(self.speech.engine))
 
     def _on_speed_changed(self, text: str) -> None:
         """Меняет период кадров без перезапуска окна."""
@@ -631,6 +742,7 @@ class QtCompareWindow(QMainWindow):
         self._labels["uptime"].setText(theme.fmt_uptime(m["uptime"]))
         self._labels["renders"].setText(str(m["renders"]))
         self._labels["render_ms"].setText(f"{m['render_ms']:.1f} мс")
+        self._drain_tts()
 
     # ========================================================= диагностика
     @pyqtSlot(str, str)
@@ -695,6 +807,7 @@ class QtCompareWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             print(traceback.format_exc())
 
+        self.speech.close()
         self.ctrl.shutdown()
         if getattr(self, "_live", None) is not None:
             self._live.stop()

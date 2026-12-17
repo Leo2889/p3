@@ -1,0 +1,9 @@
+# Онлайн-способы вывода голоса: edge-tts (нейроголос Microsoft) и gTTS
+# (Google Translate). Оба требуют интернет и необязательны: офлайн-способ
+# pyttsx3 из requirements.txt работает без них, а окно без пакета покажет
+# подсказку вместо падения. Это ~5 МБ, поэтому в базовый requirements.txt
+# не входят.
+#
+#   python -m pip install -r requirements-voice.txt
+edge-tts>=6.1
+gTTS>=2.5

@@ -40,6 +40,7 @@ import chart_grid
 import chart_live
 import logging_setup
 import theme
+import tts_engine
 import ui_common
 import ui_dpi
 from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe
@@ -89,6 +90,8 @@ class WxCompareFrame(wx.Frame):
         configure_matplotlib()
         self.opts = opts
         self.ctrl = SessionController(opts)
+        # Речь: свой поток и очередь, GUI его не ждёт.
+        self.speech = tts_engine.Speech()
 
         self._closing = False
         self._stress_on = bool(opts.auto_stress)
@@ -306,6 +309,67 @@ class WxCompareFrame(wx.Frame):
         grid.Add(self.lbl_zoom, (1, 0), (1, 3), wx.TOP, 5)
         lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
 
+        # Речь (TTS): подписи, поле и кнопка — из ui_common и theme.
+        sec = ui_common.TTS_SECTION
+        block, grid, card = self._card(side, sec.title)
+        for row, (label, key) in enumerate(sec.rows):
+            self._row(grid, card, row, label, key)
+        base = len(sec.rows)
+
+        # Способ вывода голоса: главное — выбор способа, текст вторичен.
+        engine_row = wx.BoxSizer(wx.HORIZONTAL)
+        engine_row.Add(_caption(card, theme.TTS_ROW_ENGINE), 0,
+                       wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.cmb_tts_engine = _bg(wx.ComboBox(
+            card, choices=[tts_engine.ENGINE_LABELS[e] for e in tts_engine.ENGINES],
+            style=wx.CB_READONLY), card)
+        self.cmb_tts_engine.SetSelection(0)
+        self.cmb_tts_engine.Bind(wx.EVT_COMBOBOX, self._on_tts_engine)
+        engine_row.Add(self.cmb_tts_engine, 1, wx.EXPAND)
+        grid.Add(engine_row, (base, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        play_row = wx.BoxSizer(wx.HORIZONTAL)
+        play_row.Add(_caption(card, theme.TTS_ROW_PLAYBACK), 0,
+                     wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.cmb_tts_play = _bg(wx.ComboBox(
+            card, choices=[tts_engine.PLAYBACK_LABELS[p] for p in tts_engine.PLAYBACKS],
+            style=wx.CB_READONLY), card)
+        self.cmb_tts_play.SetSelection(0)
+        self.cmb_tts_play.Bind(wx.EVT_COMBOBOX, self._on_tts_play)
+        play_row.Add(self.cmb_tts_play, 1, wx.EXPAND)
+        grid.Add(play_row, (base + 1, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        self.edit_tts = _bg(wx.TextCtrl(card, value=ui_common.TTS_DEFAULT,
+                                        style=wx.TE_PROCESS_ENTER), card)
+        self.edit_tts.SetBackgroundColour(theme.PLOT_BG)
+        self.edit_tts.SetForegroundColour(theme.FG)
+        self.edit_tts.SetFont(_font(9))
+        self.edit_tts.Bind(wx.EVT_TEXT_ENTER, self._on_speak)
+        grid.Add(self.edit_tts, (base + 2, 0), (1, 2), wx.EXPAND | wx.TOP, 6)
+
+        self.btn_tts = self._button(card, ui_common.TTS_BUTTON, accent=True)
+        self.btn_tts.Bind(wx.EVT_BUTTON, self._on_speak)
+        grid.Add(self.btn_tts, (base + 3, 0), (1, 2), wx.EXPAND | wx.TOP, 4)
+
+        hint = _bg(wx.StaticText(card, label=ui_common.TTS_HINT), card)
+        hint.SetForegroundColour(theme.MUTED)
+        hint.SetFont(_font(7))
+        grid.Add(hint, (base + 4, 0), (1, 2), wx.TOP, 3)
+
+        self.chk_tts_events = _bg(wx.CheckBox(card, label=theme.CHK_TTS_EVENTS), card)
+        self.chk_tts_events.SetForegroundColour(theme.FG)
+        self.chk_tts_events.SetFont(_font(8))
+        self.chk_tts_events.Bind(wx.EVT_CHECKBOX, self._on_tts_events)
+        grid.Add(self.chk_tts_events, (base + 5, 0), (1, 2), wx.TOP, 5)
+
+        # Речь → график: громкость фразы становится формой искажения.
+        self.chk_tts_voice = _bg(wx.CheckBox(card, label=ui_common.TTS_VOICE), card)
+        self.chk_tts_voice.SetForegroundColour(theme.FG)
+        self.chk_tts_voice.SetFont(_font(8))
+        self.chk_tts_voice.Bind(wx.EVT_CHECKBOX, self._on_tts_voice)
+        grid.Add(self.chk_tts_voice, (base + 6, 0), (1, 2), wx.TOP, 3)
+        lay.Add(block, 0, wx.EXPAND | wx.BOTTOM, 8)
+
         for sec in ui_common.BOTTOM_SECTIONS:
             block, grid, card = self._card(side, sec.title)
             for row, (label, key) in enumerate(sec.rows):
@@ -430,6 +494,7 @@ class WxCompareFrame(wx.Frame):
         kind = self.combo.GetStringSelection()
         self.lbl_kind_hint.SetLabel(describe(kind))
         self.ctrl.show_graph(kind)
+        self._speak_event(tts_engine.kind_phrase(kind))
 
     def _on_wheel(self, evt) -> None:
         if evt.GetWheelRotation() > 0:
@@ -446,6 +511,63 @@ class WxCompareFrame(wx.Frame):
         self._log("INFO", "Слежение за графиком: "
                   + ("вкл" if ctrl.model.follow else "выкл"))
 
+    # --------------------------------------------------------------- речь
+    def _on_speak(self, _evt=None) -> None:
+        """Кнопка и Enter: фраза уходит в очередь, окно не замирает."""
+        self.speech.say(self.edit_tts.GetValue())
+        self._drain_tts()
+
+    def _on_tts_engine(self, evt) -> None:
+        """Способ синтеза: переключение на лету, следующая фраза — новым."""
+        name = tts_engine.engine_for_label(self.cmb_tts_engine.GetValue())
+        self.speech.set_engine(name)
+        self._drain_tts()
+
+    def _on_tts_play(self, evt) -> None:
+        """Путь вывода готового файла: winsound, MCI или SoundPlayer."""
+        name = tts_engine.playback_for_label(self.cmb_tts_play.GetValue())
+        self.speech.set_playback(name)
+        self._drain_tts()
+
+    def _on_tts_events(self, evt) -> None:
+        self._log("INFO", theme.TTS_EVENTS_ON if evt.IsChecked() else theme.TTS_EVENTS_OFF)
+
+    def _on_tts_voice(self, evt) -> None:
+        """Галочка «искажение по речи»: включить/выключить контур фразы."""
+        on = evt.IsChecked()
+        envelope = self.speech.envelope if on else None
+        self.ctrl.set_voice_envelope(envelope)   # view → render_request → кадр
+        if on and envelope is None:
+            self._log("INFO", theme.TTS_VOICE_WAIT)
+        elif on and self.ctrl.model.distortion <= 0.0:
+            self._log("WARN", theme.TTS_VOICE_ZERO)
+        else:
+            self._log("INFO", theme.TTS_VOICE_ON if on else theme.TTS_VOICE_OFF)
+
+    def _apply_voice(self) -> None:
+        """Новая фраза → её контур громкости становится шумом на графике."""
+        envelope = self.speech.pop_envelope()
+        if envelope is None or not self.chk_tts_voice.IsChecked():
+            return
+        self.ctrl.set_voice_envelope(envelope)   # контур → шум → кадр
+
+    def _speak_event(self, phrase: str) -> None:
+        """Озвучка события — только если флажок включён."""
+        if not self.chk_tts_events.IsChecked():
+            return
+        self.speech.say(phrase)
+        self._drain_tts()
+
+    def _drain_tts(self) -> None:
+        """События движка в журнал + строка состояния. Только GUI-поток."""
+        if getattr(self, "_closing", False):
+            return
+        for level, message in self.speech.pop_events():
+            self._log(level, message)
+        self._apply_voice()
+        self._set("tts", theme.TTS_SPEAKING if self.speech.is_speaking
+                  else tts_engine.status_text(self.speech.engine))
+
     def _on_pause(self, _evt=None) -> None:
         """Пауза: перестаём дописывать точки, вид остаётся доступным."""
         self._paused = not getattr(self, "_paused", False)
@@ -456,6 +578,8 @@ class WxCompareFrame(wx.Frame):
         self.btn_pause.SetLabel("Продолжить" if self._paused else "Пауза")
         self._log("INFO", "Пауза: поток точек остановлен" if self._paused
                   else "Продолжаем: новые точки пошли")
+        if self._paused:
+            self._speak_event(tts_engine.diff_phrase(getattr(self, "_last_payload", None)))
 
     def _on_speed_changed(self, event) -> None:
         """Меняет период кадров без перезапуска окна."""
@@ -582,6 +706,7 @@ class WxCompareFrame(wx.Frame):
         self._set("slope", f"{m['slope_mb_h']:+.2f} МБ/ч")
         self._set("threads", str(m["threads"]))
         self._set("ram", f"{m['sys_used_pct']:.1f}% · {m['sys_avail_gb']:.2f} ГБ")
+        self._drain_tts()
         self.gauge.SetValue(int(m["sys_used_pct"]))
         self._set("uptime", theme.fmt_uptime(m["uptime"]))
         self._set("renders", str(m["renders"]))
@@ -657,6 +782,7 @@ class WxCompareFrame(wx.Frame):
         except Exception:  # noqa: BLE001
             print(traceback.format_exc())
 
+        self.speech.close()
         self.ctrl.shutdown()
         if getattr(self, "_live", None) is not None:
             self._live.stop()

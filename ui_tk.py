@@ -59,6 +59,7 @@ import chart_grid
 import chart_live
 import logging_setup
 import theme
+import tts_engine
 import ui_common
 import ui_dpi
 from chart_data import DISTORTION_CHOICES, GRAPH_TYPES, describe
@@ -106,6 +107,9 @@ class TkCompareApp(tk.Tk):
         self.opts = opts
         self.ctrl = SessionController(opts)
         self.signals = AppSignals()
+        # Речь: свой поток и очередь. Создаётся до раскладки — статус движка
+        # нужен строке в сайдбаре уже при сборке окна.
+        self.speech = tts_engine.Speech()
 
         self._closing = False
         self._job_mem: str | None = None
@@ -158,6 +162,16 @@ class TkCompareApp(tk.Tk):
         # Вид: три графика сразу или один крупный с полосой разницы.
         self.var_view = tk.StringVar(value=chart_grid.label_for(chart_grid.MODE_THREE))
         self.var_hint = tk.StringVar(value=theme.HINT_CLIP)
+        # Речь: строка состояния, поле ввода и флажок событий.
+        self.var_tts = tk.StringVar(value=tts_engine.status_text())
+        # Способы вывода голоса: чем синтезировать и чем проигрывать.
+        self.var_tts_engine = tk.StringVar(
+            value=tts_engine.ENGINE_LABELS[tts_engine.DEFAULT_ENGINE])
+        self.var_tts_play = tk.StringVar(
+            value=tts_engine.PLAYBACK_LABELS[tts_engine.DEFAULT_PLAYBACK])
+        self.var_tts_text = tk.StringVar(value=ui_common.TTS_DEFAULT)
+        self.var_tts_events = tk.BooleanVar(value=False)
+        self.var_tts_voice = tk.BooleanVar(value=False)
 
     def _build_styles(self) -> None:
         st = ttk.Style(self)
@@ -183,6 +197,11 @@ class TkCompareApp(tk.Tk):
                      font=("Consolas", 10, "bold"))
         st.configure("CardHint.TLabel", background=theme.PANEL_ALT, foreground=theme.MUTED,
                      font=("Segoe UI", 7))
+        st.configure("Tts.TEntry", fieldbackground=theme.PLOT_BG, foreground=theme.FG,
+                     bordercolor=theme.BORDER, insertcolor=theme.FG, padding=(6, 3))
+        st.configure("Card.TCheckbutton", background=theme.PANEL_ALT, foreground=theme.FG,
+                     font=("Segoe UI", 8))
+        st.map("Card.TCheckbutton", background=[("active", theme.PANEL_ALT)])
         st.configure("TButton", background=theme.PANEL_ALT, foreground=theme.FG,
                      borderwidth=0, focusthickness=0, padding=(8, 5))
         st.map("TButton", background=[("active", "#2b3242")])
@@ -319,11 +338,28 @@ class TkCompareApp(tk.Tk):
 
     # ------------------------------------------------------- правая колонка
     def _build_side_panel(self) -> None:
-        side = ttk.Frame(self, style="TFrame", width=ui_dpi.scaled(380, self._scale))
-        side.grid(row=0, column=1, sticky="nsew", padx=(6, 10), pady=10)
-        # Дети панели упакованы pack-ом, поэтому наследование размера
-        # запрещает именно pack_propagate (grid_propagate здесь не действует).
-        side.pack_propagate(False)   # фиксированная ширина панели
+        # Панель прокручивается, как в Qt и wx: после карточки речи карточек
+        # стало больше, чем влезает в 780 px, и без прокрутки журнал уезжал
+        # за нижний край окна.
+        holder = ttk.Frame(self, style="TFrame", width=ui_dpi.scaled(380, self._scale))
+        holder.grid(row=0, column=1, sticky="nsew", padx=(6, 10), pady=10)
+        holder.grid_propagate(False)   # фиксированная ширина панели
+        holder.grid_rowconfigure(0, weight=1)
+        holder.grid_columnconfigure(0, weight=1)
+
+        canvas = tk.Canvas(holder, bg=theme.PANEL, highlightthickness=0, bd=0)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        bar = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        bar.grid(row=0, column=1, sticky="ns")
+        canvas.configure(yscrollcommand=bar.set)
+
+        side = ttk.Frame(canvas, style="TFrame")
+        self._side_canvas = canvas
+        self._side_window = canvas.create_window((0, 0), window=side, anchor="nw")
+        side.bind("<Configure>", self._on_side_configure)
+        canvas.bind("<Configure>", self._on_side_resize)
+        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", self._on_side_wheel))
+        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
 
         # --- телеметрия: строки берём из ui_common, чтобы подписи в трёх
         # окнах не разъезжались -----------------------------------------
@@ -409,6 +445,53 @@ class TkCompareApp(tk.Tk):
         ttk.Label(card, textvariable=self.var_zoom, style="CardHint.TLabel").grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(5, 0))
 
+        # --- речь (TTS) ------------------------------------------------
+        # Заголовок, строка состояния и тексты кнопки приходят из
+        # ui_common: подписи в трёх окнах не расходятся.
+        sec = ui_common.TTS_SECTION
+        card = self._card(side, sec.title)
+        for index, (label, key) in enumerate(sec.rows):
+            self._row(card, index, label, getattr(self, f"var_{key}"))
+        base = len(sec.rows)
+
+        # Способ вывода голоса: главное — выбор способа, текст вторичен.
+        ttk.Label(card, text=theme.TTS_ROW_ENGINE, style="CardHint.TLabel").grid(
+            row=base, column=0, sticky="w", pady=(4, 0))
+        self.cmb_tts_engine = ttk.Combobox(
+            card, textvariable=self.var_tts_engine, state="readonly", width=21,
+            values=[tts_engine.ENGINE_LABELS[e] for e in tts_engine.ENGINES])
+        self.cmb_tts_engine.grid(row=base, column=1, sticky="e", pady=(4, 0))
+        self.cmb_tts_engine.bind("<<ComboboxSelected>>", lambda _e: self._on_tts_engine())
+
+        ttk.Label(card, text=theme.TTS_ROW_PLAYBACK, style="CardHint.TLabel").grid(
+            row=base + 1, column=0, sticky="w", pady=(4, 0))
+        self.cmb_tts_play = ttk.Combobox(
+            card, textvariable=self.var_tts_play, state="readonly", width=21,
+            values=[tts_engine.PLAYBACK_LABELS[p] for p in tts_engine.PLAYBACKS])
+        self.cmb_tts_play.grid(row=base + 1, column=1, sticky="e", pady=(4, 0))
+        self.cmb_tts_play.bind("<<ComboboxSelected>>", lambda _e: self._on_tts_play())
+
+        self.entry_tts = ttk.Entry(card, textvariable=self.var_tts_text, style="Tts.TEntry")
+        self.entry_tts.grid(row=base + 2, column=0, columnspan=2, sticky="ew", pady=(4, 3))
+        self.entry_tts.bind("<Return>", lambda _e: self._on_speak())
+        self.entry_tts.bind("<Control-Return>", lambda _e: self._on_speak())
+
+        self.btn_tts = ttk.Button(card, text=ui_common.TTS_BUTTON, command=self._on_speak)
+        self.btn_tts.grid(row=base + 3, column=0, columnspan=2, sticky="ew")
+
+        ttk.Label(card, text=ui_common.TTS_HINT, style="CardHint.TLabel").grid(
+            row=base + 4, column=0, columnspan=2, sticky="w", pady=(3, 0))
+
+        ttk.Checkbutton(card, text=theme.CHK_TTS_EVENTS, variable=self.var_tts_events,
+                        style="Card.TCheckbutton", command=self._on_tts_events).grid(
+            row=base + 5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        # Речь → график: громкость фразы становится формой искажения.
+        self.chk_tts_voice = ttk.Checkbutton(
+            card, text=ui_common.TTS_VOICE, variable=self.var_tts_voice,
+            style="Card.TCheckbutton", command=self._on_tts_voice)
+        self.chk_tts_voice.grid(row=base + 6, column=0, columnspan=2, sticky="w", pady=(2, 0))
+
         # --- сессия ----------------------------------------------------
         for sec in ui_common.BOTTOM_SECTIONS:
             card = self._card(side, sec.title)
@@ -444,6 +527,18 @@ class TkCompareApp(tk.Tk):
                            ("HEAD", theme.ACCENT)):
             self.txt.tag_configure(tag, foreground=color)
         self.txt.tag_configure("HEAD", font=("Consolas", 8, "bold"))
+
+    # ------------------------------------------------- прокрутка сайдбара
+    def _on_side_configure(self, _event=None) -> None:
+        """Высота содержимого изменилась — обновляем область прокрутки."""
+        self._side_canvas.configure(scrollregion=self._side_canvas.bbox("all"))
+
+    def _on_side_resize(self, event) -> None:
+        """Рамка внутри Canvas всегда по ширине панели, иначе она уже окна."""
+        self._side_canvas.itemconfigure(self._side_window, width=event.width)
+
+    def _on_side_wheel(self, event) -> None:
+        self._side_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     # ---------------------------------------------------------- помощники
     def _card(self, parent: ttk.Frame, title: str) -> ttk.Frame:
@@ -519,6 +614,70 @@ class TkCompareApp(tk.Tk):
             self._log("INFO", "Продолжаем: новые точки пошли")
         if hasattr(self, "btn_pause"):
             self.btn_pause.configure(text="Продолжить" if self._paused else "Пауза")
+        if self._paused:
+            self._speak_event(tts_engine.diff_phrase(getattr(self, "_last_payload", None)))
+
+    # --------------------------------------------------------------- речь
+    def _on_speak(self) -> None:
+        """Кнопка и Enter: фраза уходит в очередь, окно не замирает."""
+        self.speech.say(self.var_tts_text.get())
+        self._drain_tts()
+
+    def _on_tts_engine(self) -> None:
+        """Способ синтеза: переключение на лету, следующая фраза — новым."""
+        name = tts_engine.engine_for_label(self.var_tts_engine.get())
+        self.speech.set_engine(name)
+        self._drain_tts()
+
+    def _on_tts_play(self) -> None:
+        """Путь вывода готового файла: winsound, MCI или SoundPlayer."""
+        name = tts_engine.playback_for_label(self.var_tts_play.get())
+        self.speech.set_playback(name)
+        self._drain_tts()
+
+    def _on_tts_events(self) -> None:
+        on = bool(self.var_tts_events.get())
+        self._log("INFO", theme.TTS_EVENTS_ON if on else theme.TTS_EVENTS_OFF)
+
+    def _on_tts_voice(self) -> None:
+        """Галочка «искажение по речи»: включить/выключить контур фразы."""
+        on = bool(self.var_tts_voice.get())
+        envelope = self.speech.envelope if on else None
+        self.ctrl.set_voice_envelope(envelope)   # view → render_request → кадр
+        if on and envelope is None:
+            self._log("INFO", theme.TTS_VOICE_WAIT)
+        elif on and self.ctrl.model.distortion <= 0.0:
+            self._log("WARN", theme.TTS_VOICE_ZERO)
+        else:
+            self._log("INFO", theme.TTS_VOICE_ON if on else theme.TTS_VOICE_OFF)
+
+    def _apply_voice(self) -> None:
+        """Новая фраза → её контур громкости становится шумом на графике."""
+        envelope = self.speech.pop_envelope()
+        if envelope is None or not self.var_tts_voice.get():
+            return
+        self.ctrl.set_voice_envelope(envelope)   # контур → шум → кадр
+
+    def _speak_event(self, phrase: str) -> None:
+        """Озвучка события — только если флажок включён."""
+        if not self.var_tts_events.get():
+            return
+        self.speech.say(phrase)
+        self._drain_tts()
+
+    def _drain_tts(self) -> None:
+        """Забирает события движка в журнал и обновляет строку состояния.
+
+        Вызывается из GUI-таймера, а не из потока речи: Tk не разрешает
+        трогать виджеты из чужого потока.
+        """
+        if getattr(self, "_closing", False):
+            return
+        for level, message in self.speech.pop_events():
+            self._log(level, message)
+        self._apply_voice()
+        self.var_tts.set(theme.TTS_SPEAKING if self.speech.is_speaking
+                         else tts_engine.status_text(self.speech.engine))
 
     def _on_speed_changed(self) -> None:
         """Меняет период авто-перерисовки без перезапуска окна."""
@@ -542,6 +701,7 @@ class TkCompareApp(tk.Tk):
     def _on_kind_changed(self) -> None:
         self.var_kind_hint.set(describe(self.var_kind.get()))
         self.signals.show_graph.emit(self.var_kind.get())
+        self._speak_event(tts_engine.kind_phrase(self.var_kind.get()))
 
     # ------------------------------------------------------- вид: 3 или 1
     def _on_view_changed(self) -> None:
@@ -699,6 +859,7 @@ class TkCompareApp(tk.Tk):
         if self._closing:
             return
         self.ctrl.tick()
+        self._drain_tts()
         self._schedule_memory()
 
     def _schedule_stress(self) -> None:
@@ -739,6 +900,7 @@ class TkCompareApp(tk.Tk):
         except Exception:  # noqa: BLE001
             print(traceback.format_exc())
 
+        self.speech.close()
         self.ctrl.shutdown()
         self.signals.clear()
 

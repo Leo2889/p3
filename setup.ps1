@@ -152,6 +152,7 @@ import importlib, sys
 core = ["numpy", "matplotlib", "psutil", "loguru"]
 interactive = ["plotly", "bokeh", "altair"]
 gui = ["PyQt6", "wx"]
+tts = ["pyttsx3"]
 def row(label, names):
     for name in names:
         try:
@@ -164,6 +165,7 @@ print(f"Python {sys.version.split()[0]}  ({sys.executable})")
 row("ядро", core)
 row("интерактив", interactive)
 row("GUI", gui)
+row("речь", tts)
 try:
     import tkinter
     print(f"  [ok]   GUI          tkinter    {tkinter.TkVersion}")

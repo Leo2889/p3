@@ -104,6 +104,13 @@ class SessionController:
         self.diag.info(f"Искажение сигнала: {self.model.distortion:.0f}%")
         return payload
 
+    def set_voice_envelope(self, envelope) -> ViewPayload:
+        """Слот «речь → искажение»: контур громкости фразы как форма шума."""
+        payload = self.model.set_voice_envelope(envelope)
+        self.diag.info("Искажение по речи: " + ("контур фразы принят"
+                                                if envelope is not None else "выключено"))
+        return payload
+
     def zoom_in(self) -> ViewPayload | None:
         payload = self.model.zoom_in()
         if payload is None:

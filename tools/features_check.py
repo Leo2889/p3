@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -45,6 +46,7 @@ import chart_interactive
 import chart_live
 import signal_ml
 import theme
+import tts_engine
 import ui_dpi
 from chart_model import PlotModel
 
@@ -109,35 +111,40 @@ def test_distortion_matches_percent() -> str:
     return "5/20/50 % совпадают с заявленными процентами"
 
 
-def test_distortion_covers_whole_row() -> str:
-    """Искажение относится ко всему ряду: 0 % — ровно оригинал, процент — масштаб шума.
+def test_distortion_written_to_tail() -> str:
+    """Искажение портит только записываемый хвост: история не переписывается.
 
-    Раньше шум дописывался только новым точкам, и после выбора «0 %» старый
-    шум оставался в кадре: выглядело так, будто искажение не убирается.
+    Включение процента не должно мгновенно делать шумным весь график —
+    то, что записано раньше, уже записано. Шум появляется на новых точках,
+    и только 0 % (выключить искажение) снимает шум со всего ряда.
     """
     model = PlotModel(n_points=512, distortion=0)
     model.generate("Sine")
+    model.advance(0.5)                     # +256 чистых точек
 
+    before = model.series.y[: model.series.size].copy()
     model.set_distortion(50)
-    model.advance(0.1)
-    rms50, _ = model.payload().diff_stats()
+    after = model.series.y[: model.series.size]
+    assert np.array_equal(after, before), "включение искажения переписало записанное"
 
+    # Новый отрезок пишется уже с шумом 50 %.
+    model.advance(0.5)
+    fresh = slice(before.size, model.series.size)
+    step = model.series.y[fresh] - model.series.clean[fresh]
+    written = float(np.std(step))
+    assert abs(written - 0.5) < 0.1, f"новый хвост с шумом {written:.2f}, ждали ~0.5"
+
+    # 0 % — «выключить искажение»: ряд снова ровно совпадает с оригиналом.
     model.set_distortion(0)
     payload = model.payload()
-    buf_y = model.series.y[: model.series.size]
-    buf_clean = model.series.clean[: model.series.size]
-    assert np.array_equal(buf_y, buf_clean), "при 0 % в кадре остался шум"
+    assert np.array_equal(model.series.y[: model.series.size],
+                          model.series.clean[: model.series.size]), \
+        "при 0 % в кадре остался шум"
     assert np.array_equal(payload.y, payload.clean()), "кадр при 0 % не совпал с оригиналом"
     rms0, peak0 = payload.diff_stats()
     assert rms0 == 0.0 and peak0 == 0.0, f"разница при 0 % не нулевая: {rms0}, {peak0}"
-
-    # Шум один и тот же, процент только масштабирует его.
-    model.set_distortion(25)
-    noise25 = model.series.y[: model.series.size] - buf_clean
-    model.set_distortion(50)
-    noise50 = model.series.y[: model.series.size] - buf_clean
-    assert np.allclose(noise50, 2.0 * noise25, atol=1e-9), "шум не масштабируется процентом"
-    return f"0 % → ровные нули, 50 % → RMS {rms50:.2f}, шум линеен по проценту"
+    return (f"старое не тронуто, новый хвост RMS {written:.2f}, "
+            f"0 % → ровные нули (разница {rms0:.1f})")
 
 
 def test_distortion_extends_range() -> str:
@@ -403,12 +410,238 @@ def test_metrics_table() -> str:
     return f"{len(lines)} строки таблицы, отчёт {len(report)} символов"
 
 
+# ------------------------------------------------------------------- речь
+def test_tts_available() -> str:
+    """Движок речи: либо синтез в кэш, либо честная подсказка вместо падения."""
+    header = (Path(tts_engine.__file__)).read_text(encoding="utf-8")[:400]
+    for line in ("# ЧТО ДЕЛАЕТ", "# ЗАВИСИТ ОТ", "# ИСПОЛЬЗУЮТ"):
+        assert line in header, f"в шапке tts_engine.py нет строки «{line}»"
+
+    assert tts_engine.cache_path(" Привет ") == tts_engine.cache_path("привет"), \
+        "кэш зависит от регистра и пробелов"
+    assert tts_engine.cache_path("привет") != tts_engine.cache_path("пока"), \
+        "разные фразы попали в один файл кэша"
+
+    speech = tts_engine.Speech(play=False)      # синтез без звука
+    try:
+        if not speech.enabled:
+            assert speech.say("привет") is False, "без пакета say() не должен врать"
+            events = speech.pop_events()
+            assert any(level == "WARN" and theme.TTS_MISSING in text
+                       for level, text in events), "нет понятного сообщения вместо движка"
+            return "pyttsx3 нет: окно получает подсказку, а не трейсбек"
+
+        assert speech.say("привет") is True, "движок есть, а фраза не принята"
+        assert speech.wait(20.0), "синтез не завершился за 20 с"
+        assert speech.errors == 0, f"ошибок синтеза: {speech.errors}"
+        assert speech.count == 1, f"озвучено фраз: {speech.count}"
+
+        path = tts_engine.cache_path("привет")
+        assert path.is_file() and path.stat().st_size > 1024, "wav не попал в кэш"
+        size_kb = path.stat().st_size / 1024
+        return f"pyttsx3 синтезировал «привет» в кэш ({size_kb:.0f} КБ)"
+    finally:
+        speech.close()
+
+
+def test_tts_nonblocking() -> str:
+    """Речь идёт своим потоком: вызов из GUI мгновенный, кадры не встают.
+
+    Если бы синтез шёл в потоке окна, первая фраза подвесила бы интерфейс на
+    время инициализации SAPI — на этой машине это заметные сотни миллисекунд.
+    """
+    speech = tts_engine.Speech(play=False)
+    model = PlotModel(n_points=256, distortion=0)
+    model.generate("Random")
+    try:
+        if not speech.enabled:
+            start = time.perf_counter()
+            speech.say("проверка")
+            call_ms = (time.perf_counter() - start) * 1000.0
+            assert call_ms < tts_engine.CALL_BUDGET_MS, (
+                f"без движка say() занял {call_ms:.1f} мс"
+            )
+            return "движка нет: вызов всё равно мгновенный"
+
+        start = time.perf_counter()
+        assert speech.say("проверка неблокирующей работы") is True
+        call_ms = (time.perf_counter() - start) * 1000.0
+        assert call_ms < tts_engine.CALL_BUDGET_MS, (
+            f"say() занял {call_ms:.1f} мс при бюджете {tts_engine.CALL_BUDGET_MS:.0f} мс"
+        )
+
+        # Пока поток речи занят, GUI-поток успевает считать кадры: если бы
+        # синтез шёл здесь же, этот цикл не выполнился бы вовсе.
+        frames, worst = 0, 0.0
+        deadline = time.perf_counter() + 20.0
+        while speech.count + speech.errors == 0 and time.perf_counter() < deadline:
+            t0 = time.perf_counter()
+            model.advance(0.05)
+            model.payload()
+            worst = max(worst, (time.perf_counter() - t0) * 1000.0)
+            frames += 1
+            time.sleep(0.005)
+        assert speech.count == 1, "фраза так и не озвучилась"
+
+        assert frames > 0, "окно не успело ни одного кадра за время речи"
+        assert worst < 100.0, f"кадр занял {worst:.1f} мс, пока шла речь"
+
+        # 0 % искажения — инвариант: речь не смеет трогать ни данные, ни кадр.
+        rms, peak = model.payload().diff_stats()
+        assert rms == 0.0 and peak == 0.0, f"речь внесла разницу: {rms}, {peak}"
+        return (f"say() {call_ms:.1f} мс, за время речи {frames} кадров, "
+                f"худший {worst:.1f} мс, ряд при 0 % не тронут")
+    finally:
+        speech.close()
+
+
+# ------------------------------------------------- речь → форма искажения
+def test_voice_envelope_shape() -> str:
+    """Контур фразы задаёт форму шума в хвосте: 0 — тишина, 1 — громкий слог.
+
+    Контур действует вперёд, как и процент: сначала фраза сказана, потом
+    записанные под неё точки получают шум по её громкости. В нулевой
+    половине контура шума нет вовсе, в единичной — разброс равен проценту
+    искажения. Уже записанное контур не переписывает, а 0 % остаётся
+    ровным оригиналом независимо от речи.
+    """
+    series = dm.GrowingSeries("Sine", n=128, max_factor=2, distortion=50.0)
+    flat = series.y[: series.size] - series.clean[: series.size]
+
+    envelope = np.concatenate([np.zeros(32), np.ones(32)])
+    assert series.set_voice_envelope(envelope) is True, "контур не принят"
+    old_noise = series.y[: series.size] - series.clean[: series.size]
+    assert np.array_equal(old_noise, flat), "контур переписал уже записанное"
+
+    size0 = series.size
+    series.append(1.0)                     # +128 точек уже под контуром
+    shaped = series.y[size0:] - series.clean[size0:]
+    quiet = float(np.max(np.abs(shaped[:50])))       # начало фразы — тишина
+    loud = float(np.std(shaped[80:]))                # вторая половина — слог
+    assert quiet == 0.0, f"в тихой половине фразы остался шум {quiet:.3f}"
+    assert abs(loud - 0.5) < 0.1, f"в громкой половине разброс {loud:.3f}, ждали ~0.5"
+
+    series.set_distortion(0.0)
+    assert np.array_equal(series.y[: series.size], series.clean[: series.size]), \
+        "при 0 % речь добавила шум"
+    return (f"старое не тронуто, тихо {quiet:.3f}, громко {loud:.2f} (σ=0.5), "
+            f"0 % — ровно оригинал")
+
+
+def test_voice_envelope_storage() -> str:
+    """Контур из wav: 256 бинов 0…1, отдаётся окну один раз, без движка — None."""
+    assert tts_engine.envelope_from_wav(Path("нет-такого-файла.wav")) is None, \
+        "для отсутствующего файла контур должен быть None"
+
+    speech = tts_engine.Speech(play=False)
+    try:
+        if not speech.enabled:
+            assert speech.pop_envelope() is None, "без движка контура быть не может"
+            return "pyttsx3 нет: контур не придумывается"
+
+        assert speech.pop_envelope() is None, "контур появился до первой фразы"
+
+        assert speech.say("привет") is True, "фраза не принята"
+        assert speech.wait(20.0), "синтез не завершился за 20 с"
+        envelope = speech.pop_envelope()
+        assert envelope is not None, "после фразы не появился контур"
+        assert envelope.size == tts_engine.ENV_BINS, f"бинов {envelope.size}"
+        assert float(envelope.min()) >= 0.0 and float(envelope.max()) <= 1.0, "контур вне 0…1"
+        assert float(envelope.max()) > 0.5, "в контуре нет громкого слога"
+        assert float(envelope.min()) < 0.2, "в контуре нет тишины между слогами"
+        assert speech.pop_envelope() is None, "один и тот же контур отдан дважды"
+
+        # Новая фраза — новый контур: окно не должно получать прошлую форму.
+        speech.say("раз два три, проверка контура")
+        assert speech.wait(20.0), "второй синтез не завершился"
+        second = speech.pop_envelope()
+        assert second is not None and not np.array_equal(second, envelope), \
+            "вторая фраза не принесла свой контур"
+        assert speech.envelope is second, "свойство envelope не показывает последний контур"
+        return (f"{second.size} бинов, {float(second.min()):.2f}…{float(second.max()):.2f}, "
+                f"каждая фраза — свой контур, отдаётся один раз")
+    finally:
+        speech.close()
+
+
+def test_voice_output_methods() -> str:
+    """Способы вывода голоса: три синтезатора и три пути проигрывания.
+
+    Способ — это не только поле ввода: у синтеза и у вывода свои варианты,
+    и каждый обязан переключаться на лету, а кэш — не смешивать форматы
+    (wav офлайн-способа и mp3 сетевых лежат в разных файлах).
+    """
+    assert tts_engine.ENGINES == ("pyttsx3", "edge-tts", "gTTS"), \
+        f"способы синтеза разъехались: {tts_engine.ENGINES}"
+    assert len(tts_engine.PLAYBACKS) == 3, "способов вывода файла должно быть три"
+    labels = [tts_engine.ENGINE_LABELS[key] for key in tts_engine.ENGINES]
+    assert len(set(labels)) == len(labels), "подписи способов синтеза совпали"
+    play_labels = [tts_engine.PLAYBACK_LABELS[key] for key in tts_engine.PLAYBACKS]
+    assert len(set(play_labels)) == len(play_labels), "подписи вывода совпали"
+    for key in tts_engine.ENGINES:
+        assert tts_engine.engine_for_label(tts_engine.ENGINE_LABELS[key]) == key, \
+            f"подпись способа «{key}» не разбирается обратно"
+    for key in tts_engine.PLAYBACKS:
+        assert tts_engine.playback_for_label(tts_engine.PLAYBACK_LABELS[key]) == key, \
+            f"подпись вывода «{key}» не разбирается обратно"
+
+    wav = tts_engine.cache_path("привет", "pyttsx3")
+    mp3 = tts_engine.cache_path("привет", "edge-tts")
+    assert wav.suffix == ".wav" and mp3.suffix == ".mp3", "кэш способов смешал форматы"
+    assert wav != mp3, "разные способы пишут в один файл"
+    assert tts_engine.cache_path("привет", "gTTS") != mp3, "edge-tts и gTTS делят кэш"
+
+    speech = tts_engine.Speech(play=False)
+    try:
+        assert speech.set_engine("edge-tts") == "edge-tts" and speech.engine == "edge-tts", \
+            "способ синтеза не переключился"
+        assert speech.set_playback("mci") == "mci" and speech.playback == "mci", \
+            "способ вывода файла не переключился"
+        assert speech.set_engine("нет-такого") == "edge-tts", \
+            "несуществующий способ не должен ломать текущий"
+        assert speech._play(Path("нет-такого-файла.mp3")) is False, \
+            "вывод звука не должен врать про отсутствующий файл"
+        return (f"синтез: {len(tts_engine.ENGINES)} способа, вывод: {len(tts_engine.PLAYBACKS)} "
+                f"пути, смена на лету, кэш wav/mp3 врозь")
+    finally:
+        speech.close()
+
+
+def test_voice_online_synthesis() -> str:
+    """Сетевой способ: при пакете и сети получается mp3, без сети — честный WARN.
+
+    Сеть — внешнее условие, поэтому отсутствие интернета здесь не «красная»
+    проверка: способ обязан сообщить об ошибке в журнал, а не уронить окно.
+    """
+    if not tts_engine.engine_available("gTTS"):
+        return "gTTS нет: способ выключен подсказкой, а не трейсбеком"
+    speech = tts_engine.Speech(play=False, engine="gTTS")
+    try:
+        assert speech.say("проверка связи") is True, "фраза не принята сетевым способом"
+        assert speech.wait(25.0), "сетевой синтез не завершился за 25 с"
+        events = speech.pop_events()
+        if speech.errors:
+            failed = theme.TTS_FAIL.split("{")[0]
+            assert any(level == "ERROR" and failed in text for level, text in events), \
+                "ошибка сети не попала в журнал окна"
+            assert any(theme.TTS_NO_NET.split("{")[0] in text for _level, text in events), \
+                "вместо короткой строки про сеть в журнал ушла сырая ошибка сервиса"
+            assert not tts_engine.cache_path("проверка связи", "gTTS").is_file(), \
+                "обрывок файла остался в кэше"
+            return "сети нет: одна строка в журнал, обрывок не залёг в кэш, окно живо"
+        path = tts_engine.cache_path("проверка связи", "gTTS")
+        assert path.is_file() and path.stat().st_size > 1024, "mp3 не попал в кэш"
+        return f"gTTS: mp3 {path.stat().st_size / 1024:.0f} КБ в кэше, ошибок {speech.errors}"
+    finally:
+        speech.close()
+
+
 def main() -> int:
     check("DPI монитора", test_dpi_info)
     check("Sine это синус", test_sine_is_sine)
     check("Sine без разрыва", test_sine_continuation)
     check("искажение = проценты", test_distortion_matches_percent)
-    check("искажение на весь ряд", test_distortion_covers_whole_row)
+    check("искажение пишется в хвост", test_distortion_written_to_tail)
     check("искажение расширяет Y", test_distortion_extends_range)
     check("три графика: режимы", test_grid_modes)
     check("три графика: без новых объектов", test_grid_reuses_artists)
@@ -419,6 +652,12 @@ def main() -> int:
     check("реестр методов", test_metric_registry)
     check("методы различают сигналы", test_metrics_discriminate)
     check("таблица методов", test_metrics_table)
+    check("речь: движок и подсказка", test_tts_available)
+    check("речь: не блокирует окно", test_tts_nonblocking)
+    check("речь → форма шума", test_voice_envelope_shape)
+    check("речь → контур фразы", test_voice_envelope_storage)
+    check("речь: способы вывода голоса", test_voice_output_methods)
+    check("речь: онлайн-синтез", test_voice_online_synthesis)
 
     width = max(len(n) for _, n, _ in results)
     print()
